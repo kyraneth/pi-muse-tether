@@ -42,7 +42,7 @@ export async function museDoctor(modelId?: string, args = "") {
         cache: MUSE_CACHE_POLICY,
         quota:
           "native usage/read before each turn; usage/changed status; doctor does not contact account",
-        liveParity: "unproven;run serialized root proof",
+        liveParity: "unproven; run the explicit live verification",
       },
       null,
       2,

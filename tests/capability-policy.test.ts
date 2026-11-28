@@ -35,7 +35,7 @@ async function sessionMcpReady(connection:any,sessionId:string,tools:string[]) {
 
 // Runs the official offline test binary, NEVER a live provider. No real config/login.
 // Echo rejects nonempty base instructions at session construction. This probe
-// uses an empty prompt; actual Pi prompt + live execution remain root-only.
+// uses an empty prompt; actual Pi prompts and live execution require explicit operator authorization.
 it('official echo: exact Pi-only named toolsets, no false read-only policy; flags reproduce defect',async()=>{
  const root=await mkdtemp(join(tmpdir(),'muse-capability-policy-'));
  const binary=process.env.PI_MUSE_TETHER_BINARY??join(homedir(),'.local/bin/muse');

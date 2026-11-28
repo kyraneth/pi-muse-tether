@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.9
+
+- Sign in to Muse Code from Pi with `/muse-login`. Open the official Meta link, check the code, and approve in your browser. Press Escape to cancel. Pi shows the plan and available models when Muse reports them.
+- Make the verification instructions and `/muse-doctor` messages clearer.
+- When Muse reports that it shortened a reply, Pi tells you and continues. With `PI_MUSE_TETHER_STRICT=1`, Pi stops instead.
+
 ## 0.2.7
 
 - Opt in to Muse's native web search with `PI_MUSE_TETHER_NATIVE_SEARCH=1`. Pi announces the opt-in once per session and shows the queries and sources Muse reports. Search is off by default and refused in strict mode.

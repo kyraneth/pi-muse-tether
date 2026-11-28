@@ -23,7 +23,7 @@ clean=(env -i "PATH=$PATH" "HOME=$scratch/home" "TMPDIR=$scratch/tmp"
   "XDG_DATA_HOME=$scratch/data" "XDG_DATA_DIRS=$scratch/data"
   "XDG_CACHE_HOME=$scratch/cache" "XDG_STATE_HOME=$scratch/state" "XDG_RUNTIME_DIR=$scratch/runtime"
   "PI_CODING_AGENT_DIR=$scratch/agent" "PI_CODING_AGENT_SESSION_DIR=$scratch/agent/sessions"
-  "npm_config_cache=$npm_cache" PI_OFFLINE=1 PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 CI=1
+  "npm_config_cache=$npm_cache" MUSE_NO_AUTO_UPDATE=1 PI_OFFLINE=1 PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 CI=1
   "PI_MUSE_TETHER_BINARY=$repo/tests/fixtures/catalog-discovery.py")
 
 if (( $# > 1 )); then
@@ -77,7 +77,7 @@ const active = process.env.PI_MUSE_TETHER_NATIVE_SEARCH === '1' && process.env.P
 const renderers = keys(e.entryRenderers);
 assert.deepEqual(renderers, active ? ['pi-muse-tether:native-search', 'pi-muse-tether:native-search-notice'] : []);
 assert.deepEqual(keys(e.tools), []);
-assert.deepEqual(keys(e.commands), ['muse-doctor']);
+assert.deepEqual(keys(e.commands), ['muse-doctor', 'muse-login']);
 if (active) {
   const example = {phase:'completed',status:'completed',query:'example',sources:[{title:'Example',url:'https://example.org/'}]};
   const row = e.entryRenderers.get('pi-muse-tether:native-search')({data:example}, {expanded:false}, undefined);

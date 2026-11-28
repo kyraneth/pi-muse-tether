@@ -56,7 +56,7 @@ describe("public tree scanner policy interface", () => {
 
   it("publishes exactly the generic pattern set and no private policy", () => {
     expect(publicPatterns.map(p => p[0])).toEqual([
-      "credential", "credential-assignment", "internal-host", "personal-email",
+      "credential", "credential-assignment", "internal-host", "personal-email", "internal-operator-jargon",
     ]);
   });
 });
@@ -74,6 +74,14 @@ describe("synthetic values stay clear and generic leaks are caught", () => {
       "call-fixture-alpha",
     ].join("\n");
     expect(scanText(synthetic, policy)).toEqual([]);
+  });
+
+  it("rejects internal operator shorthand without rejecting directory terminology", () => {
+    const term = fragments("r", "oot");
+    for (const text of [`${term} only`, `${term}-only`, `${term} live authorization required`, `the ${term}-owned proof`,
+      `${term} must compare`, `${term} cancellation`, `${term} joins`, `serialized ${term} proof`])
+      expect(scanText(text, policy)).toContainEqual({kind: "internal-operator-jargon"});
+    expect(scanText(`repository ${term}; ${term} directory; workspaceRoot; ${term} = resolve(...)`, policy)).toEqual([]);
   });
 
   it("catches generic credential, assignment and host shapes", () => {

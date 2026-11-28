@@ -7,6 +7,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
 import {readFileSync} from "node:fs";
+import {header, projection, visible, omittedOffset} from "./fixtures/no-save-tool-output.js";
 export function toolsLifecycleContract(fixtures: { vendorRetry: URL; errors: URL; multipartText: URL; multipartImage: URL; redactedRead: URL; redactionOffsets: (text:string)=>number[] }) {
 const vendorRetry=JSON.parse(readFileSync(fixtures.vendorRetry,"utf8"));
 const realErrors=JSON.parse(readFileSync(fixtures.errors,"utf8"));
@@ -18,7 +19,7 @@ const model={id:"echo",provider:"pi-muse-tether"};
 const user={role:"user",content:"Synthetic tool request",timestamp:1};
 let dispose:(()=>Promise<any>)|undefined;
 beforeEach(()=>vi.resetModules());
-afterEach(async()=>{await dispose?.();dispose=undefined;vi.restoreAllMocks();});
+afterEach(async()=>{await dispose?.();dispose=undefined;vi.restoreAllMocks();vi.unstubAllEnvs();});
 class Frames {
  values:any[]=[];waiters:any[]=[];
  push(x:any){const v={done:false,value:JSON.stringify(x)+"\n"};const w=this.waiters.shift();w?w(v):this.values.push(v);}
@@ -284,6 +285,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
  });
  it.each([[false,false],[false,true],[true,false],[true,true]])("native truncated view without readback: ellipsis=%s, seeded mismatch=%s",async (ellipsis,corrupt)=>{
+  vi.stubEnv("PI_MUSE_TETHER_STRICT", "1");
   // Exceeds the observed 80,277-byte result, not a transport limit.
   const content=[{type:"text",text:"α"+"x".repeat(80277)},{type:"text",text:"終 tail"}];
   const prefix=content[0].text.slice(0,1000);
@@ -300,6 +302,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   else expect(row).toMatchObject({callId:"a",itemId:"a",evidence:"declared-lossy-view",exactModelConsumption:false,outputRefAvailability:"absent",source:{tool:"lookup"},view:{visibleBytes:Buffer.byteLength(prefix+(ellipsis?"…":"")),ellipsisIdentity:ellipsis?"generated":"not-present"}});
  });
  it.each([[false,false],[false,true],[true,false],[true,true]])("native redaction with truncated view: same line=%s corruption=%s",async (sameLine,corrupt)=>{
+  vi.stubEnv("PI_MUSE_TETHER_STRICT", "1");
   // Exceeds the measured 80,277-byte defect workload, not a limit.
   const separator=sameLine?" ":"\n";
   const content=[{type:"text",text:"prefix bearer permission. end"+separator+"x".repeat(80277)}];
@@ -317,6 +320,36 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
    expect(views[0]).toMatchObject({callId:"a",evidence:"declared-lossy-view",exactModelConsumption:false,view:{omittedOffsetBytes:Buffer.byteLength("prefix bearer permission. end"+separator+"x")}});
   }
   expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+ });
+ it.each([false,true].flatMap(strict=>["none","banner","body"].map(mutation=>({strict,mutation}))))("no-save tool lifecycle: strict=$strict, mutation=$mutation",async({strict,mutation})=>{
+  vi.stubEnv("PI_MUSE_TETHER_STRICT", strict ? "1" : "0");
+  const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  const f=await fixture("tool");
+  const visibleOutput=mutation==="banner" ? visible.replace("was not saved","was saved")
+    : mutation==="body" ? header+"!"+visible.slice(header.length+1) : visible;
+  f.mutateReceipt=(item:any)=>({...item,truncated:true,visibleOutput});
+  const content=[{type:"text",text:projection}];
+  const agent=await native(f,async()=>({content,details:{}}));
+  await agent.prompt(user as any);
+  const last=agent.state.messages.at(-1) as any;
+  expect(last.stopReason).toBe(strict?"error":"stop");
+  expect(f.mcpResults[0].content).toEqual(content);
+  expect(f.manager.getBranch().find((e:any)=>e.message?.role==="toolResult").message.content).toEqual(content);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  const view=f.ledgerRecords.find((row:any)=>row.type==="tool_result_truncated_view");
+  const unknown=f.ledgerRecords.find((row:any)=>row.type==="tool_result_unverified_view");
+  if(strict) {
+   expect(last.errorMessage).toMatch(mutation==="none" ? /STRICT=1 refuses Muse model-output truncation/ : /complete lines differ/);
+   expect(view).toBeUndefined();expect(unknown).toBeUndefined();
+  } else if(mutation==="none") {
+   expect(view).toMatchObject({exactModelConsumption:false,view:{omittedOffsetBytes:omittedOffset,modelOutputTruncation:{bannerBytes:Buffer.byteLength(header)}}});
+   expect(unknown).toBeUndefined();
+   expect(warn).toHaveBeenCalledWith(expect.stringContaining("Muse dropped part of a tool result"));
+  } else {
+   expect(view).toBeUndefined();
+   expect(unknown).toMatchObject({callId:"a",itemId:"a",source:{tool:"lookup",piJournalEntryId:expect.any(String)},exactModelConsumption:false,evidence:"unknown",reason:expect.stringContaining("complete lines differ")});
+   expect(warn).toHaveBeenCalledWith(expect.stringContaining("what the model received is unverified"));
+  }
  });
  it("awaits stored output verification before a terminal frame and accepts exact large text",async()=>{
   // 51199 bytes is a measured read result, not a limit.

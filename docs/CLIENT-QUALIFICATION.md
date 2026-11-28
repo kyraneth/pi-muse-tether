@@ -88,7 +88,7 @@ validation still apply. Ordinary runtime must not use this probe option.
 No missing check is treated as a pass. Exceptions, failed assertions, incomplete
 workers and login verification failures leave `qualified:false`. This module
 never auto-promotes or auto-updates anything, and its live runner is not a
-substitute for the root-owned single authorized end-to-end production proof.
+substitute for an explicitly authorized end-to-end proof with the official client.
 
 ## Verification performed during implementation
 

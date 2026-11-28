@@ -16,12 +16,14 @@ This is for you if you've built your workflow around Pi, with your own system pr
 
 ## Install
 
-Sign in with the official Muse Code client first. You need Node 24 or newer. Tested with Pi 1.5.0 and 1.6.0; see the client version policy below.
+Install the official Muse Code client and use Node 24 or newer. Tested with Pi 1.5.0 and 1.6.0; see the client version policy below.
 
 ```sh
 pi install npm:pi-muse-tether
-PI_MUSE_TETHER_LIVE=1 pi --provider pi-muse-tether --model muse-spark-1.3
+PI_MUSE_TETHER_LIVE=1 pi
 ```
+
+In Pi, run `/muse-login` if you are not signed in yet. Open the Meta link, confirm the device code and approve the sign-in. Escape cancels. Pi shows the plan and models when the official client reports them. Run `/muse-doctor refresh` to update `/model`, then select a Muse model. If you prefer a terminal, the official command is `muse login`.
 
 Keep `PI_MUSE_TETHER_LIVE=1` set whenever you want to use Muse. Without it only the offline test model appears; `/muse-doctor` reports that live discovery is disabled. If it worked, the Muse models your account can use appear under `pi-muse-tether` in `/model`, and `/muse-doctor` shows the local versions it found.
 

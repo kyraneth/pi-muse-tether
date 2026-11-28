@@ -2,7 +2,7 @@ import {refusal} from "./live-safety.mjs";
 import { redPng, answerFailure } from "./verification-support.js";
 import {writeFileSync,existsSync,watch} from "node:fs";
 import { assertOfflineModel } from "../tests/verification-offline-guard.js";
-/** ROOT ONLY. No inference occurs without --live. Synthetic contributor mode only.
+/** Live verification requires explicit operator authorization. No inference occurs without --live. Synthetic contributor mode only.
  * One Pi candidate process, serial prompts; official usage/read quota before/after.
  * Optional --cache-probe parks between increasing, measured idle gaps until stopped.
  */
@@ -23,7 +23,7 @@ const imageOnly = argv.includes("--image-only");
 if (imageOnly && argv.includes("--cache-probe")) throw new Error("Image-only excludes cache stages");
 if (!offline && !argv.includes("--live"))
   throw new Error(
-    "ROOT live authorization required: --live <new-absolute-output-dir> [--cache-probe]; not run by offline tests",
+    "Explicit live authorization required: --live <new-absolute-output-dir> [--cache-probe]; not run by offline tests",
   );
 const out = argv.find((a) => a.startsWith("/"));
 if (!out) throw new Error("Provide a new absolute output directory");
@@ -175,7 +175,7 @@ lines.on("line", (line) => {
     forbidden = true;
     refuse(
       new Error(
-        "First real 403/client_attestation_denied; root must stop, no replay",
+        "First real 403/client_attestation_denied; verification stopped; no replay",
       ),
     );
     pi.stdin.end();
@@ -269,7 +269,7 @@ try {
   await rpc("set_auto_retry", { enabled: false });
   await rpc("prompt", { message: "/muse-doctor" });
   // Every Pi tier is an explicit treatment; response reasoning text is not proof
-  // of physical upstream effort. Root must compare official HTTP diagnostics if
+  // of physical upstream effort. Compare official HTTP diagnostics if
   // available; do not claim that MSP acceptance alone proves API parity.
   for (const level of imageOnly ? [] : [
     "off",
@@ -334,7 +334,7 @@ try {
   if (argv.includes("--cache-probe")) {
     // Initial idle is MEASURED from this candidate's warm turn. Doubling is the
     // experimental increasing-gap schedule, not a TTL, timeout or workload cap.
-    // Deliberate root cancellation is the stop condition; there is no billed ping.
+    // Deliberate operator cancellation is the stop condition; there is no billed ping.
     while (!forbidden) {
       await log({
         type: "cache-idle",
@@ -368,7 +368,7 @@ try {
   await exited;
   await log({ type: "finished", forbidden, proofFailures });
 }
-// Read metadata-only request ledger for root joins, never read auth.json.
+// Read metadata-only request ledger to correlate requests, never read auth.json.
 // Fail the overall proof only AFTER later stages and readback finish.
 if (proofFailures.length) process.exitCode = 1;
 await log({

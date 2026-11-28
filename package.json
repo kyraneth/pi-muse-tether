@@ -1,6 +1,6 @@
 {
   "name": "pi-muse-tether",
-  "version": "0.2.7",
+  "version": "0.2.9",
   "type": "module",
   "description": "Use your Muse Code subscription in Pi through the official client",
   "license": "MIT",

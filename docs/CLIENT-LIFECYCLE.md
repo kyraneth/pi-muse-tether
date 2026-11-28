@@ -28,9 +28,11 @@ must therefore never invoke it without `MUSE_NO_AUTO_UPDATE=1`. Version cache
 entries bind launcher/selector/executable metadata and are invalidated by any
 observed identity change; unknown override launchers are probed each time.
 
-## Identity and login (unchanged)
+## Identity and login
 
-The existing official launcher resolves login to `MUSE_AUTH_PATH`, else
+`/muse-login` runs the official `muse login` command. Pi displays the official Meta sign-in link and device code; Escape cancels and stops the client. The command does not read or copy the login file. After sign-in it checks the subscription plan and model catalogue through the official client, without sending a model prompt. Missing account or catalogue information is reported as unavailable.
+
+The official client resolves login to `MUSE_AUTH_PATH`, else
 `$XDG_CONFIG_HOME/muse/auth.json`, else `$HOME/.config/muse/auth.json`.
 On this node, metadata-only inspection found the existing login at
 `~/.config/muse/auth.json` (regular file, mode 0600); no token contents were

@@ -5,7 +5,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { museEffort, thinkingFrame } from "./thinking-config.js";
-import { assertToolResultVerifiable, toolResultReceipt, readStoredToolOutput } from "./tool-result-receipt.js";
+import { assertToolResultVerifiable, toolResultReceipt, readStoredToolOutput, UnverifiedTruncatedView } from "./tool-result-receipt.js";
 import { museCurrentInput, museReplayInput } from "./image-input.js";
 import { PI_SUMMARY_SYSTEM, planMuseTurns, summaryReplay } from "./turn-plan.js";
 import type { PlanEpisode } from "./request-ledger.js";
@@ -111,6 +111,7 @@ function rawCompletionQualified(model:any) {return selectMode(model)==="replace"
 let sessionManager: any;
 let searchSurface: NativeSearchSurface | undefined;
 let replayNotice: ((stages: number) => void) | undefined;
+let toolResultNotice: ((message: string) => void) | undefined;
 let parking = true;
 let compactionPermit: { manager:any; boundary:string; hash:string; overflow:boolean } | undefined;
 /** Only Pi's committed automatic compaction authorizes a fresh mid-turn import.
@@ -127,10 +128,11 @@ async function committedCompaction(event:any) {
   if (!projected || sessionManager !== manager || manager.getBranch().at(-1)?.id !== boundary.id) return;
   compactionPermit={manager,boundary:boundary.id,hash:historyHash(piContext({messages:convertToLlm(projected)}).messages),overflow:event.reason==="overflow"};
 }
-function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void) {
+function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void, onToolResultNotice?: (message: string) => void) {
   sessionManager = manager;
   searchSurface = search;
   replayNotice = onReplay;
+  toolResultNotice = onToolResultNotice;
   parking = canPark;
 }
 type Episode = {
@@ -562,15 +564,40 @@ function emitFrame(b: Binding, event: any) {
       let redactions: import("./tool-result-receipt.js").VendorRedaction[] = [];
       let images: import("./tool-result-receipt.js").UnverifiableImage[] = [];
       let truncatedView: import("./tool-result-receipt.js").TruncatedView | undefined;
-      const receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; });
-      if (!b.bridge?.verifyContent(pending.invocation, receipt))
+      let receipt: BridgeResult, unverifiedView: UnverifiedTruncatedView | undefined;
+      try {
+        receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; });
+      } catch (error) {
+        if (!(error instanceof UnverifiedTruncatedView) || strictMuse()) throw error;
+        // This receipt proves neither the visible content nor the missing range.
+        // Check the local MCP handoff identity only, and keep Pi's original result.
+        unverifiedView = error;
+        receipt = r;
+      }
+      const modelTruncated = truncatedView?.modelOutputTruncation;
+      if (modelTruncated && strictMuse())
+        throw new Error("PI_MUSE_TETHER_STRICT=1 refuses Muse model-output truncation");
+      if (!b.bridge?.verifyContent(pending.invocation, receipt, unverifiedView
+        ? {kind:"unknown", reason:unverifiedView.message}
+        : modelTruncated ? {kind:"declared-lossy", reason:"Muse no-save model-output truncation"} : undefined))
         throw new Error("Muse tool result mismatch");
+      const spec=b.batchSpec?.find(c=>c.callId===item.callId);
+      const receiptSource = {callId:item.callId, piToolCallId:spec?.piCallId ?? pending.invocation.piCallId, itemId:item.itemId,
+        source:{tool:pending.invocation.name, piJournalEntryId:spec?.journal?.entryId},
+        outputRefAvailability:item.outputRef?.availability ?? "absent", exactModelConsumption:false};
       if (truncatedView) b.host?.ledger?.record("tool_result_truncated_view", {
-        callId:item.callId, piToolCallId:b.batchSpec?.find(c=>c.callId===item.callId)?.piCallId ?? pending.invocation.piCallId, itemId:item.itemId,
-        source:{tool:pending.invocation.name, piJournalEntryId:b.batchSpec?.find(c=>c.callId===item.callId)?.journal?.entryId},
-        outputRefAvailability:item.outputRef?.availability ?? "absent", view:truncatedView,
-        evidence:"declared-lossy-view", exactModelConsumption:false,
+        ...receiptSource, view:truncatedView, evidence:"declared-lossy-view",
       });
+      if (unverifiedView) b.host?.ledger?.record("tool_result_unverified_view", {
+        ...receiptSource, reason:unverifiedView.message, evidence:"unknown",
+      });
+      if (modelTruncated || unverifiedView) {
+        const message = modelTruncated
+          ? "[pi-muse-tether] Muse dropped part of a tool result before displaying it; Pi retained the original."
+          : "[pi-muse-tether] Muse's truncated tool result differs from Pi's original; what the model received is unverified.";
+        if (sessionManager === b.manager && toolResultNotice) toolResultNotice(message);
+        else console.warn(message);
+      }
       if (redactions.length) {
         b.host?.ledger?.record("tool_result_vendor_redaction", {
           callId: item.callId, piToolCallId: b.batchSpec?.find(c=>c.callId===item.callId)?.piCallId ?? pending.invocation.piCallId, itemId: item.itemId,
@@ -591,7 +618,6 @@ function emitFrame(b: Binding, event: any) {
       });
       pending.verified = true;
       b.pending.delete(item.callId);
-      const spec=b.batchSpec?.find(c=>c.callId===item.callId);
       if(spec)spec.verified=true;
       settleBatch(b);
     };
@@ -1099,7 +1125,7 @@ function streamViaMuse(model:any,input:any,options:any={}) {
       // Expose the logical official-client request, not an invented HTTP body.
       const payload={...structuredClone(piContext(input)),transport:"official-muse-client"};
       if(payload.tools.length) {
-        payload.tools[0].description+=`\n\nTransport notice: the official-client transcript view of a tool result may be truncated; full model consumption cannot be inferred from that view. [REDACTED] in tool text can be official-client redaction; original bytes in those spans are unavailable. Literal [REDACTED] may already be source text: a marker alone does not prove loss. The client may canonicalize bearer to Bearer immediately before a redaction. Tool images are delivered without pixel attestation; GIF/WebP visibility is unqualified. Images attached to failed tool results are omitted by the official client.`;
+        payload.tools[0].description+=`\n\nTransport notice: the official client can drop part of a large tool result and prepend a <truncated-output> notice; page or filter the tool if you need more. Its transcript view can also be independently truncated; full model consumption cannot be inferred from that view. [REDACTED] in tool text can be official-client redaction; original bytes in those spans are unavailable. Literal [REDACTED] may already be source text: a marker alone does not prove loss. The client may canonicalize bearer to Bearer immediately before a redaction. Tool images are delivered without pixel attestation; GIF/WebP visibility is unqualified. Images attached to failed tool results are omitted by the official client.`;
       }
       const replacement=await options.onPayload?.(payload,model);
       const effective=replacement===undefined?payload:replacement;

@@ -185,7 +185,7 @@ const canonical = (v:any):string => v && typeof v === "object"
   ? Array.isArray(v) ? `[${v.map(canonical).join(",")}]` : `{${Object.keys(v).sort().map(k=>`${JSON.stringify(k)}:${canonical(v[k])}`).join(",")}}`
   : JSON.stringify(v);
 
-function validateOptions(options: MuseHostOptions): void {
+function validateOptions(options: MuseHostOptions, catalogueOnly = false): void {
   assertMusePolicySafe();
   if (options.contributorMode !== undefined && !["on","off"].includes(options.contributorMode))
     throw new Error("Muse contributor mode must be on or off");
@@ -199,7 +199,7 @@ function validateOptions(options: MuseHostOptions): void {
   if (options.tools.length === 0 && !(options.purpose === "raw" && (candidate || appended))) throw new Error("Muse tools-empty/raw completion unsupported");
   if (options.purpose === "raw" && (options.tools.length || Object.keys(options.mcpServers ?? {}).length)) throw new Error("Muse raw completion must have no tools or MCP servers");
   if (Object.values(options.mcpServers ?? {}).some((server:any)=>server.mode !== undefined && server.mode !== "required")) throw new Error("Muse Pi MCP servers must be required; no optional fallback");
-  if (options.echo !== true && process.env.PI_MUSE_TETHER_LIVE !== "1") throw new Error("Live Muse requires explicit PI_MUSE_TETHER_LIVE=1");
+  if (!catalogueOnly && options.echo !== true && process.env.PI_MUSE_TETHER_LIVE !== "1") throw new Error("Live Muse requires explicit PI_MUSE_TETHER_LIVE=1");
   if (new Set(options.tools).size !== options.tools.length || options.tools.some((name) => !/^[A-Za-z0-9_-]+$/.test(name))) {
     throw new Error("Pi tools must have distinct exact names (letters, digits, underscore or hyphen)");
   }
@@ -207,7 +207,11 @@ function validateOptions(options: MuseHostOptions): void {
 
 /** Supported official flags only; no config mutation, trust, login or credential I/O. */
 export function museLaunchOptions(options: MuseHostOptions): SpawnMspConnectionOptions {
-  validateOptions(options);
+  return launchOptions(options, false);
+}
+
+function launchOptions(options: MuseHostOptions, catalogueOnly: boolean): SpawnMspConnectionOptions {
+  validateOptions(options, catalogueOnly);
   const command = options.binary ?? resolveMuseBinary();
   if (!isAbsolute(command)) throw new Error("Muse binary must be absolute");
   return {
@@ -925,15 +929,16 @@ export class MuseHost {
   }
 }
 
-export async function discoverMuseCatalog(signal?: AbortSignal) {
-  const launch=museLaunchOptions({cwd:process.cwd(),tools:["read"],promptMode:"none"});
+export async function discoverMuseCatalog(signal?: AbortSignal, options?: {afterLogin: string}) {
+  // An explicit login can read its catalogue without enabling model turns in Pi.
+  const launch=launchOptions({cwd:process.cwd(),tools:["read"],promptMode:"none",binary:options?.afterLogin}, Boolean(options));
   const root = await createVendorRoot("pi-muse-discovery-");
-  const env = vendorProcessEnv(launch.env, root, "inherited");
+  const env = vendorProcessEnv(options ? {...launch.env, MUSE_NO_AUTO_UPDATE:"1"} : launch.env, root, "inherited");
   let handshake: ReturnType<typeof spawnMspConnection> | undefined;
   const abort = () => { void handshake?.close().catch(() => undefined); };
   try {
     await qualifyMuseVersion(launch.command, env, signal);
-    await seedVendorCatalogue(launch.env, root);
+    if (!options) await seedVendorCatalogue(launch.env, root);
     signal?.throwIfAborted();
     handshake = spawnMspConnection({...launch, env});
     signal?.addEventListener("abort", abort, {once:true});

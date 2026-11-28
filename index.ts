@@ -8,6 +8,7 @@ import { streamViaMuse, retireAll, setSessionManager, rawCompletionQualified, co
 
 import { discoverMuseCatalog } from "./src/host.js";
 import { museDoctor } from "./src/doctor.js";
+import { registerMuseLogin } from "./src/login.js";
 import { setQuotaListener, quotaStatusLine } from "./src/rate-limit.js";
 import { setRetryStatusListener } from "./src/retry-status.js";
 import { flushMuseLedger } from "./src/request-ledger.js";
@@ -108,6 +109,7 @@ export async function registerMuseExtension(pi: ExtensionAPI, provider = {stream
     }
     catch(error) { ctx.ui.notify(error instanceof Error ? error.message : String(error), "error"); }
   }});
+  registerMuseLogin(pi);
   const displayNativeSearch = nativeSearchRequested() && !strictMuse();
   if (displayNativeSearch) {
     pi.registerEntryRenderer(NATIVE_SEARCH_NOTICE_ENTRY, () => new Text(NATIVE_SEARCH_NOTICE, 1, 0));
@@ -120,6 +122,10 @@ export async function registerMuseExtension(pi: ExtensionAPI, provider = {stream
     const replayNotice = (stages: number) => {
       const message = `[pi-muse-tether] Replaying earlier conversation in ${stages} preparatory ${stages === 1 ? "stage" : "stages"} before this turn.`;
       if (ctx.hasUI) ctx.ui.notify(message, "info");
+      else console.warn(message);
+    };
+    const toolResultNotice = (message: string) => {
+      if (ctx.hasUI) ctx.ui.notify(message, "warning");
       else console.warn(message);
     };
     setQuotaListener(payload=>ctx.ui.setStatus("muse-rate-limit",quotaStatusLine(payload)));
@@ -144,8 +150,8 @@ export async function registerMuseExtension(pi: ExtensionAPI, provider = {stream
           if (!ctx.hasUI) console.warn(nativeSearchLabel(entry));
         },
       };
-      setSessionManager(ctx.sessionManager, canPark, search, replayNotice);
-    } else setSessionManager(ctx.sessionManager, canPark, undefined, replayNotice);
+      setSessionManager(ctx.sessionManager, canPark, search, replayNotice, toolResultNotice);
+    } else setSessionManager(ctx.sessionManager, canPark, undefined, replayNotice, toolResultNotice);
   });
   pi.on("session_before_compact", (_event, ctx) => {
     if (ctx.model?.provider !== ID || rawCompletionQualified(ctx.model)) return;

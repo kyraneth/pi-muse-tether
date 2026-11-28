@@ -2,6 +2,7 @@ import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
 import {toolResultReceipt,readStoredToolOutput} from "../src/tool-result-receipt.js";
+import {header, projection, visible, omittedOffset} from "./fixtures/no-save-tool-output.js";
 const real=JSON.parse(readFileSync(new URL("./fixtures/tool-errors.json",import.meta.url),"utf8"));
 const errorItem=real.frames[0].frame.params.item;
 const sent={content:real.piErrors[0].content,isError:true};
@@ -37,6 +38,32 @@ describe("MSP 1.4.14 exact tool result receipts",()=>{
   {content:[],isError:false},
  ])("fails loudly when MSP cannot prove MCP parts %j",result=>{
   expect(()=>toolResultReceipt(success,result as any)).toThrow(/projection mismatch|malformed image/);
+ });
+ it("reconciles the captured model-output banner before checking the capped MSP view",()=>{
+  const result={content:[{type:"text" as const,text:projection}]}, views:any[]=[];
+  const item={status:"completed",truncated:true,visibleOutput:visible};
+  expect(toolResultReceipt(item,result,undefined,undefined,undefined,v=>views.push(v))).toBe(result);
+  expect(views).toEqual([expect.objectContaining({visibleBytes:65536,projectionBytes:273247,
+    omittedOffsetBytes:omittedOffset,omittedByteLen:273247-omittedOffset,
+    sha256:createHash("sha256").update(projection.slice(omittedOffset)).digest("hex"),
+    modelOutputTruncation:{bannerBytes:Buffer.byteLength(header)}})]);
+ });
+ it("reports redaction offsets in the original MSP view, including banner bytes",()=>{
+  const first="α bearer permission. tail\n", second="🙂 bearer permission. tail suffix";
+  const result={content:[{type:"text" as const,text:first+second}]}, spans:any[]=[], views:any[]=[];
+  const visibleFirst="α Bearer [REDACTED] tail\n", visibleSecond="🙂 Bearer [REDACTED] tail…";
+  toolResultReceipt({status:"completed",truncated:true,visibleOutput:header+visibleFirst+visibleSecond},result,undefined,s=>spans.push(...s),undefined,v=>views.push(v));
+  expect(spans.filter(s=>s.reason==="vendor-redaction").map(s=>[s.piOffsetBytes,s.museOffsetBytes])).toEqual([
+   [Buffer.byteLength("α bearer "),Buffer.byteLength(header+"α Bearer ")],
+   [Buffer.byteLength(first+"🙂 bearer "),Buffer.byteLength(header+visibleFirst+"🙂 Bearer ")],
+  ]);
+  expect(views[0]).toMatchObject({omittedOffsetBytes:Buffer.byteLength(first+second.replace(" suffix","")),omittedByteLen:7});
+ });
+ it("does not treat a literal tool-authored banner as vendor loss",()=>{
+  const result={content:[{type:"text" as const,text:header+projection}]}, views:any[]=[];
+  toolResultReceipt({status:"completed",truncated:true,visibleOutput:visible},result,undefined,undefined,undefined,v=>views.push(v));
+  expect(views[0].modelOutputTruncation).toBeUndefined();
+  expect(views[0].omittedOffsetBytes).toBe(Buffer.byteLength(header)+omittedOffset);
  });
  it("accepts exact text with outputRef, with and without a truncated view",async()=>{
   const stored=await readStoredToolOutput({outputRef:ref},async()=>page);
