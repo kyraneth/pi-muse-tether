@@ -131,9 +131,9 @@ export async function registerMuseExtension(pi: ExtensionAPI, provider = {stream
     setQuotaListener(payload=>ctx.ui.setStatus("muse-rate-limit",quotaStatusLine(payload)));
     setRetryStatusListener(status=>ctx.ui.setStatus("muse-retry",status));
     await retireAll("session_start");
-    // Print has no UI just like RPC; the command flag distinguishes one-shot.
-    const print = process.argv.includes("-p") || process.argv.includes("--print");
-    const canPark = !print && Boolean(ctx.sessionManager.getSessionFile());
+    // Print-mode extensions can queue follow-ups before shutdown. A saved
+    // journal, not the UI mode, owns completed-host reuse and retirement.
+    const canPark = Boolean(ctx.sessionManager.getSessionFile());
     if (displayNativeSearch) {
       const sessionId = ctx.sessionManager.getSessionId();
       let announced = ctx.sessionManager.getEntries().some(entry => entry.type === "custom" &&

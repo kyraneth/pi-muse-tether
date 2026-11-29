@@ -49,7 +49,7 @@ Each catalogue `<id>` offers its normal route (contributor mode off). Only model
 
 Only thinking levels present in that model’s catalogue are offered; unsupported levels are refused before submission (for example, Spark 1.2 `max`). Assistant messages report `responseModel` from the selected recipe: the native ID for Normal, or `<id>-contributor` for Contributor. Its source is marked derived, not response-attested; catalogue availability alone does not prove physical response identity or contributor support.
 
-API reference pricing and input-limit metadata come from the exact recipe in the running Pi’s built-in Meta catalogue. Unknown prices remain `null`, labelled **pricing unknown**. Known rates are applied per reported request, including input tiers, before summing. These are API estimates, not what a Muse subscription charged.
+API reference pricing and input-limit metadata come from the exact recipe in the running Pi’s built-in Meta catalogue. Unknown prices remain `null`, labelled **pricing unknown**. Known rates are applied per reported request, including input tiers, before summing. These are API estimates, not what a Muse subscription charged. [Meta’s Muse Wonder documentation](https://dev.meta.ai/docs/muse-wonder#availability) lists Wonder Contributor as subscription-only, with no pay-as-you-go rate. The `muse-wonder-1.0-contributor` estimate is unknown, not zero or the Standard rate.
 
 ## How it works
 

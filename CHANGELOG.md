@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.10
+
+- Prompt caching now works across follow-up requests in print mode.
+
 ## 0.2.9
 
 - Sign in to Muse Code from Pi with `/muse-login`. Open the official Meta link, check the code, and approve in your browser. Press Escape to cancel. Pi shows the plan and available models when Muse reports them.

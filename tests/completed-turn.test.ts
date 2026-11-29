@@ -57,8 +57,8 @@ it('does not confuse a repeated extension note with the identity of a failed rea
   expect(next.stopReason).toBe('stop');expect(attempts).toBe(2);
  }finally{await p.retireAll();}
 });
-it.each(["print","no-session"])("does not park %s, including a history import",async(kind)=>{
- setup(kind!=="print",kind!=="no-session");const result=await request([user("old"),{role:"assistant",content:[{type:"text",text:"record"}]},user("one")]);
+it.each(["parking disabled","no-session"])("does not park with %s, including a history import",async(kind)=>{
+ setup(kind!=="parking disabled",kind!=="no-session");const result=await request([user("old"),{role:"assistant",content:[{type:"text",text:"record"}]},user("one")]);
  expect(state.inputs[0]).toContain('"text":"old"');
  expect(result.stopReason).toBe("stop");await Promise.resolve();expect(state.closes).toBe(1);
 });
