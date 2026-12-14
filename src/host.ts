@@ -85,6 +85,10 @@ export interface MuseHostOptions {
   onEvent?: (event: MuseHostEvent) => void;
   /** Stop an opening host when its Pi binding is retired. */
   signal?: AbortSignal;
+  /** Qualified transport versions, set by openMuseHost after admission. Fixture
+   * hosts omit this; usage then reports versionVerified null (not tracked).
+   * A version check never withholds usage; it only flags confidence. */
+  versions?: { client: string; sdk: string };
   /** Set by openMuseHost for private prompts: the empty trusted workspace. */
   privateWorkspace?: string;
   /**
@@ -357,6 +361,8 @@ export class MuseHost {
   }
   /** SDK Connection.command's documented nothing-admitted overload classes. */
   get retrySafe(): boolean { return this.#retrySafe; }
+  /** Qualified client/SDK versions admitted for this host, if tracked. */
+  get versions(): { client: string; sdk: string } | undefined { return this.#options.versions; }
   #refusal(error:unknown) {
     if (serverRequiresUpgrade(error)) {
       const build = this.#options.clientBuild ?? clientBuildLabel(this.#options.binary ?? process.env.PI_MUSE_TETHER_BINARY);
@@ -1051,7 +1057,7 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
       if (!selected) throw new Error("Selected usable model absent from official Muse model/list providerCatalog");
       options = {...options, catalogueEfforts: [...selected.variants]};
     }
-    host = new MuseHost(spawned.connection, spawned.initializeResult, {...options,verifyLogin}, async () => {
+    host = new MuseHost(spawned.connection, spawned.initializeResult, {...options,verifyLogin,versions}, async () => {
       try { await spawned.close(); } finally { await cleanup(); }
     });
     host.ledger.record("client_route",{build:options.clientBuild,...versions,

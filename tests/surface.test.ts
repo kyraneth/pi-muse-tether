@@ -10,7 +10,7 @@ import {
   thinkingFrame,
 } from "../src/thinking-config.js";
 import { museUserParts, museHistoryParts } from "../src/image-input.js";
-import { applyMuseUsage } from "../src/usage.js";
+import { applyMuseUsage, initMuseUsage } from "../src/usage.js";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import {
   quotaPayload,
@@ -29,26 +29,11 @@ afterEach(() => {
   vi.unstubAllEnvs();
   setQuotaListener(undefined);
 });
-const make = () =>
-  ({
-    model: "muse-spark-1.3",
-    content: [],
-    nativeUsage: [],
-    usagePresence: {
-      input: false,
-      output: false,
-      cacheRead: false,
-      cacheWrite: false,
-    },
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: {},
-    },
-  }) as any;
+const make = () => {
+  const o: any = { model: "muse-spark-1.3", content: [], usage: {}, nativeUsage: [] };
+  initMuseUsage(o);
+  return o;
+};
 describe("Muse surface contracts; no inference", () => {
   it("requires the client floor and independently pinned SDK, never forwards Meta key", () => {
     expect(
@@ -176,36 +161,78 @@ describe("Muse surface contracts; no inference", () => {
     expect(o.usage.input).toBe(40);
     expect(o.usage.cacheRead).toBe(160);
     expect(o.usage.output).toBe(20);
+    expect(o.usage.reasoning).toBe(10);
     expect(o.usage.totalTokens).toBe(111);
+    expect(o.usage.transport.contextTokens).toBe(111);
+    expect(o.usage.transport.totalTokens).toBe(220);
+    expect(o.usage.availability).toBe("reported");
+    expect(o.usage.transport.basis).toBe("msp:session/tokenUsage");
+    expect(o.usage.transport.reason).toBeNull();
     const { cost } = getBuiltinModels("meta").find(row => row.id === "muse-spark-1.3-contributor")!;
     expect(o.usage.cost.total).toBeCloseTo((40 * cost.input + 160 * cost.cacheRead + 20 * cost.output) / 1e6, 12);
-    expect(o.costSource).toMatch(/^derived:/);
+    expect(o.usage.cost.basis).toBe("list-price-estimate");
+    expect(o.usage.transport.reconciliation.priceTable).toEqual({ source: "pi-catalog", provider: "meta", model: "muse-spark-1.3-contributor" });
     expect(o.nativeCumulativeCost.usd).toBe(3);
-    expect(() =>
-      applyMuseUsage(make(), { usage: { inputTokens: 1, cacheReadTokens: 2 } }),
-    ).toThrow(/exceeds/);
+    // Invalid splits never throw; they become null-with-reason plus evidence.
+    const bad = make();
+    applyMuseUsage(bad, { usage: { inputTokens: 1, cacheReadTokens: 2, cacheWriteTokens: 0 } });
+    expect(bad.usage.input).toBeNull();
+    expect(bad.usage.cacheRead).toBe(2);
+    expect(bad.usage.transport.reason).toMatch(/cache exceeds input/);
+    expect(bad.usage.transport.reconciliation.invalidInput[0]).toMatchObject({ inputTokens: 1, cacheRead: 2, cacheWrite: 0 });
     const unknown = make();
     applyMuseUsage(unknown, { usage: { outputTokens: 0 } });
-    expect(unknown.usagePresence.input).toBe(false);
+    expect(unknown.usage.input).toBeNull();
+    expect(unknown.usage.output).toBe(0);
     expect(unknown.nativeUsage[0].inputTokens).toBeNull();
-    expect(unknown.costPartial).toBe(true);
+    expect(unknown.usage.transport.reason).toMatch(/input|cache/);
+    expect(unknown.usage.cost.total).toBeNull();
   });
-  it("never prices absent usage or marks an episode complete from complementary partial records", () => {
+  it("never prices absent usage and never completes totals from partial records", () => {
     const o = make();
     applyMuseUsage(o, { totalTokens: 123, cumulative: { cost: { usd: 4 } } });
     expect(o.usage.cost.total).toBeNull();
-    expect(o.costSource).toMatch(/^unknown:no-usable-native-usage/);
+    expect(o.usage.transport.reason).toMatch(/unknown:no-usable-native-usage/);
+    expect(o.usage.totalTokens).toBe(123);
+    expect(o.usage.transport.contextTokens).toBe(123);
+    // Partial cache splits are not zero-guessed: input stays null with reason.
     applyMuseUsage(o, { usage: { inputTokens: 10, cachedTokens: 3 } });
     applyMuseUsage(o, { usage: { outputTokens: 5, cacheWriteTokens: 0 } });
-    expect(o.usage).toMatchObject({ input: 7, output: 5, cacheRead: 3, cacheWrite: 0, totalTokens: 123 });
-    expect(o.usagePresence).toEqual({ input:true, output:true, cacheRead:true, cacheWrite:true });
-    expect(o.usage.cost.total).toBeGreaterThan(0);
-    expect(o.costPartial).toBe(true);
+    expect(o.usage.input).toBeNull();
+    expect(o.usage.output).toBeNull();
+    expect(o.usage.cacheRead).toBeNull();
+    expect(o.usage.cacheWrite).toBeNull();
+    expect(o.usage.totalTokens).toBe(123);
+    expect(o.usage.transport.reason).toMatch(/cache split incomplete|not reported/);
+    expect(o.usage.cost.total).toBeNull();
+    expect(o.usage.transport.reconciliation.nonEmpty).toBe(2);
     const cost = { ...o.usage.cost };
     applyMuseUsage(o, { usage: {} });
     expect(o.usage.cost).toEqual(cost);
-    expect(o.costSource).toMatch(/^derived:/);
-    expect(o.costPartial).toBe(true);
+    expect(o.usage.transport.reconciliation.empty).toBe(2);
+  });
+  it("preserves ambiguous cache observations without guessing a correlation", () => {
+    const o = make();
+    applyMuseUsage(o, { usage: { inputTokens: 100, outputTokens: 10, cacheReadTokens: 80, cachedTokens: 70, cacheWriteTokens: 0 } });
+    expect(o.usage.cacheRead).toBeNull();
+    expect(o.usage.input).toBeNull();
+    expect(o.usage.output).toBe(10);
+    expect(o.usage.transport.reason).toMatch(/ambiguous/);
+    expect(o.usage.transport.reconciliation.ambiguousCache[0]).toMatchObject({ cacheReadTokens: 80, cachedTokens: 70 });
+    // Raw native values are never withheld behind the ambiguity.
+    expect(o.nativeUsage[0]).toMatchObject({ inputTokens: 100, cacheReadTokens: 80, cachedTokens: 70 });
+  });
+  it("flags unverified transport versions without withholding counters", () => {
+    const o = make();
+    applyMuseUsage(o, {
+      usage: { inputTokens: 50, outputTokens: 5, cacheReadTokens: 10, cacheWriteTokens: 0 },
+      totalTokens: 55,
+    }, { versionVerified: false, clientVersion: "9.9.9", sdkVersion: "1.4.14" });
+    expect(o.usage.input).toBe(40);
+    expect(o.usage.output).toBe(5);
+    expect(o.usage.transport.versionVerified).toBe(false);
+    expect(o.usage.transport.reason).toMatch(/transport version not verified/);
+    expect(o.usage.transport.reconciliation.transportVersions).toMatchObject({ client: "9.9.9", sdk: "1.4.14" });
   });
   it("projects quota verbatim, reports unknown as null, publishes status and exhausted boundary", () => {
     const usage = {

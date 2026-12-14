@@ -64,7 +64,11 @@ export default async function(pi:any){
  // MCP continuation, using the normal extension API rather than journal edits.
  pi.on('turn_end',async(event:any,ctx:any)=>{
   if(!event.toolResults?.length)return;
-  const tail=ctx.sessionManager.getBranch().at(-1);
+  // Core usage entries (pi-tether-core:usage/v1) are journal siblings, not
+  // conversation tail; skip them when locating the tool result boundary.
+  const branch=ctx.sessionManager.getBranch();
+  const isUsage=(e:any)=>e?.customType==='pi-tether-core:usage/v1'||e?.message?.customType==='pi-tether-core:usage/v1';
+  const tail=[...branch].reverse().find((e:any)=>!isUsage(e));
   await record({kind:'post-result-injection',round,tailType:tail?.type,tailRole:tail?.message?.role});
   pi.sendMessage({customType:'fixture-post-tool-context',display:false,content:'POST_TOOL_CONTEXT_'+round},{deliverAs:'steer'});
   pi.sendMessage({customType:'fixture-post-tool-authority',display:false,content:'POST_TOOL_AUTHORITY_'+round},{deliverAs:'steer'});

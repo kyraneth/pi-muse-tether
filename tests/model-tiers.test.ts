@@ -25,15 +25,18 @@ for (const id of ["muse-wonder-1.0", "muse-wonder-1.0-contributor", "muse-wonder
    const route = museModelRoute(id)!;
    expect(output.responseModel).toBe(route.contributorMode === "on" ? `${route.modelId}-contributor` : route.modelId);
    expect(output.responseModelSource).toMatch(/^derived:/);
+   expect(output.usage.transport.basis).toBe("msp:session/tokenUsage");
    const reference = getBuiltinModels("meta").find(m => m.id === output.responseModel);
    if (reference) {
     const cost = calculateCost(reference, {...output.usage, cost: {...output.usage.cost}});
     expect(output.usage.cost.total).toBe(cost.total);
-    expect(output.costSource).toContain(`Pi-meta:${reference.id}`);
-    expect(output.costPartial).toBe(false);
+    expect(output.usage.cost.basis).toBe("list-price-estimate");
+    expect(output.usage.transport.reconciliation.priceTable).toEqual({ source: "pi-catalog", provider: "meta", model: reference.id });
+    // Fixture reports complete spend but no separate reasoning split.
+    expect(output.usage.transport.reason).toMatch(/reasoning not reported separately/);
    } else {
     expect(output.usage.cost.total).toBeNull();
-    expect(output.costPartial).toBe(true);
+    expect(output.usage.transport.reason).toMatch(/unknown:no-applicable-price-table/);
    }
   }
   // A tier switch is a new host, never reuse a parked opposite-tier process.

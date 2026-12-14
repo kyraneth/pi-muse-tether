@@ -4,6 +4,7 @@ import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-a
 import type { RefreshModelsContext } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import { registerApiDispatch } from "pi-tether-core/register";
+import { registerTetherUsage } from "pi-tether-core/usage";
 import { streamViaMuse, retireAll, setSessionManager, rawCompletionQualified, committedCompaction } from "./src/provider.js";
 
 import { discoverMuseCatalog } from "./src/host.js";
@@ -21,6 +22,7 @@ const ID = "pi-muse-tether";
 
 /** The echo catalog entry is a synthetic offline fixture, not Muse model metadata. */
 export async function registerMuseExtension(pi: ExtensionAPI, provider = {streamViaMuse,retireAll,setSessionManager,rawCompletionQualified,committedCompaction}, echoCatalog?: {contextWindow:number;maxTokens:number}) {
+  registerTetherUsage(pi as any, ID);
   const {streamViaMuse,retireAll,setSessionManager,rawCompletionQualified,committedCompaction}=provider;
   const template = getBuiltinModels("anthropic")[0];
   if (!template)

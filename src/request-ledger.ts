@@ -141,7 +141,7 @@ export class MuseLedger {
       const id = p.sourceRange?.last?.id ?? p.viewCursor;
       if (typeof id !== "string" || this.seen.has(id)) return;
       this.seen.add(id);
-      const { native, referenceCost, referenceCostSource, referenceCostPartial } = museRequestUsage(this.pickerModel, p);
+      const { native, tokens, recordCost, recordCostBasis, issues, empty } = museRequestUsage(this.pickerModel, p, id);
       const { responseModel, responseModelSource } = this.pickerModel ? museResponseIdentity(this.pickerModel) : {};
       this.record("request", {
         requestId: id,
@@ -151,11 +151,14 @@ export class MuseLedger {
         physicalModel: null,
         physicalModelSource: "unknown:MSP-usage-does-not-attest-physical-model",
         usage: native,
+        tokens,
+        emptySpendRecord: empty,
+        usageIssues: issues.length ? issues : null,
         responseModel: responseModel ?? null,
         responseModelSource: responseModelSource ?? null,
-        referenceCost,
-        referenceCostSource,
-        referenceCostPartial,
+        referenceCost: recordCost,
+        referenceCostSource: recordCostBasis,
+        referenceCostPartial: !recordCost || [tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite].some(v => v === null),
         promptTokens: num(p.promptTokens),
         totalTokens: num(p.totalTokens),
         durationMs: num(p.durationMs),

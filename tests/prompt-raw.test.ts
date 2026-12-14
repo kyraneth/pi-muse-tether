@@ -62,11 +62,36 @@ it("tools-empty summary routing id may equal coding owner and never touches that
  expect(fixtureState.opens[1].closed).toBe(true);expect(fixtureState.opens[1].schemaPath).toBeUndefined();expect(fixtureState.opens[1].settings.run.toolset).toEqual([]);expect(fixtureState.opens[0].closed).toBe(false);
  await call(p,[user("one"),first,user("two")]);expect(fixtureState.opens).toHaveLength(2);
 });
-it.each(["helper","tool","failure","no-usage","mismatch"])("summary %s fails without retiring coding host",async(kind)=>{
+it.each(["helper","tool","failure","mismatch"])("summary %s fails without retiring coding host",async(kind)=>{
  const p=factory();const first=await call(p,[user("one")]);fixtureState.raw=kind;
  const summary=await call(p,[user("summarize")],"SUMMARIZER",[],{sessionId:"different-routing-id"});
  expect(summary.stopReason).toBe("error");expect(summary.content).toEqual([]);expect(fixtureState.opens[0].closed).toBe(false);
  expect((await call(p,[user("one"),first,user("two")])).stopReason).toBe("stop");expect(fixtureState.opens).toHaveLength(2);
+});
+it("summary no-usage succeeds with null-with-reason, never withheld",async()=>{
+ const p=factory();const first=await call(p,[user("one")]);fixtureState.raw="no-usage";
+ const summary=await call(p,[user("summarize")],"SUMMARIZER",[],{sessionId:"different-routing-id"});
+ expect(summary.stopReason,summary.errorMessage).toBe("stop");
+ expect(summary.content.some((part:any)=>part.type==="text" && part.text.trim())).toBe(true);
+ expect(summary.usage.input).toBeNull();
+ expect(summary.usage.output).toBeNull();
+ expect(summary.usage.availability).toBe("unavailable");
+ expect(summary.usage.transport.reason).toMatch(/not observed|no-usable-native-usage/);
+ expect(summary.nativeUsage).toHaveLength(0);
+ expect(fixtureState.opens[0].closed).toBe(false);
+});
+it("summary invalid cache succeeds with null input plus reconciliation evidence",async()=>{
+ const p=factory();
+ fixtureState.usageRecords=[{sourceRange:{last:{id:"bad-1"}},usage:{inputTokens:1,outputTokens:2,cacheReadTokens:5,cacheWriteTokens:0},totalTokens:3}];
+ try {
+  const summary=await call(p,[user("summarize")],"SUMMARIZER",[],{sessionId:"owner"});
+  expect(summary.stopReason,summary.errorMessage).toBe("stop");
+  expect(summary.usage.input).toBeNull();
+  expect(summary.usage.output).toBe(2);
+  expect(summary.usage.transport.reason).toMatch(/cache exceeds input/);
+  expect(summary.usage.transport.reconciliation.invalidInput[0]).toMatchObject({inputTokens:1,cacheRead:5,cacheWrite:0});
+  expect(summary.nativeUsage[0]).toMatchObject({inputTokens:1,cacheReadTokens:5});
+ } finally { fixtureState.usageRecords=undefined; }
 });
 it("one-shot tool-free chat projects history and typed parts without a journal or bridge",async()=>{
  const p=factory();p.setSessionManager(undefined);

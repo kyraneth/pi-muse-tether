@@ -10,7 +10,8 @@ import { museCurrentInput, museReplayInput } from "./image-input.js";
 import { PI_SUMMARY_SYSTEM, planMuseTurns, summaryReplay } from "./turn-plan.js";
 import type { PlanEpisode } from "./request-ledger.js";
 import { currentUserStart } from "./history.js";
-import { applyMuseUsage, museApiReference, NO_PRICE_TABLE, NO_USAGE, UNKNOWN_RATES } from "./usage.js";
+import { applyMuseUsage, initMuseUsage } from "./usage.js";
+import { isNewerThanTestedCli } from "./cli-version.js";
 import { randomUUID } from "node:crypto";
 import { publishRetryStatus, publishRedactionStatus } from "./retry-status.js";
 import { piContext } from "pi-tether-core/pi-context";
@@ -215,35 +216,22 @@ const canonical = (value: any): string =>
           .join(",")}}`
     : JSON.stringify(value);
 function message(model: any): any {
-  const liveRecipe = isQualifiedMuseModel(model.id);
-  return {
-    ...(liveRecipe ? {costSource: museApiReference(model.id)?.cost ? NO_USAGE : NO_PRICE_TABLE, costPartial: true} : {}),
+  const output: any = {
     role: "assistant",
     content: [],
     api: "pi-muse-tether",
     provider: model.provider,
     model: model.id,
     ...museResponseIdentity(model.id),
-    usage: {
-      input: 0,
-      output: 0,
-      cacheRead: 0,
-      cacheWrite: 0,
-      totalTokens: 0,
-      cost: liveRecipe
-        ? { ...UNKNOWN_RATES, total: null }
-        : { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    },
-    usagePresence: {
-      input: false,
-      output: false,
-      cacheRead: false,
-      cacheWrite: false,
-    },
+    usage: {},
     nativeUsage: [],
     stopReason: "stop",
     timestamp: Date.now(),
   };
+  // Normalized transport usage owns the usage shape; unknown stays null
+  // with reason, never zero. Journal/flattrace turn emission belongs to core.
+  initMuseUsage(output);
+  return output;
 }
 function textDelta(e: Episode, item: {index?:number}, delta: string) {
   if (!delta) return;
@@ -483,9 +471,10 @@ function emitFrame(b: Binding, event: any) {
     // A batch fully settled by native tool timeouts needs no receipt to retire.
     if (b.batch) { b.batch=undefined; b.batchSpec=undefined; b.batchSurfaced=false; }
     finishVisible(e);
-    if (!b.tools.length && (!e.output.content.some((part:any)=>part.type === "text" && part.text.trim()) ||
-      !e.output.usagePresence.input || !e.output.usagePresence.output)) {
-      fail(b,"Muse tool-free completion lacks verified text or native input/output usage");
+    // Verified text is required; transport usage is never a completion gate.
+    // Missing counters stay null with reason in the normalized record.
+    if (!b.tools.length && !e.output.content.some((part:any)=>part.type === "text" && part.text.trim())) {
+      fail(b,"Muse tool-free completion lacks verified text");
       return;
     }
     const expectsStructured = b.tools.some((t) => t.name === "structured_output");
@@ -538,7 +527,10 @@ function emitFrame(b: Binding, event: any) {
   const frame = event.frame,
     p = frame.params ?? {};
   try { translateVisible(e,frame); } catch(error:any) { fail(b,error.message); return; }
-  if (frame.method === "session/tokenUsage" && p.usage) {
+  if (frame.method === "session/tokenUsage") {
+    // Occupancy-only observations (totalTokens without a usage object) are
+    // still transport info; only skip heartbeats carrying nothing at all.
+    if (!p.usage && p.totalTokens === undefined && p.promptTokens === undefined && p.cumulative === undefined) return;
     const usageId = p.sourceRange?.last?.id ?? p.viewCursor;
     if (typeof usageId !== "string") {
       fail(b, "Muse usage has no unique native identity");
@@ -546,7 +538,15 @@ function emitFrame(b: Binding, event: any) {
     }
     if (b.usageIds.has(usageId)) return;
     b.usageIds.add(usageId);
-    try { applyMuseUsage(e.output,p); } catch(error:any) { fail(b,error.message); return; }
+    const versions = b.host?.versions;
+    try {
+      applyMuseUsage(e.output, p, {
+        requestId: usageId,
+        clientVersion: versions?.client ?? null,
+        sdkVersion: versions?.sdk ?? null,
+        versionVerified: versions ? !isNewerThanTestedCli(versions.client) : null,
+      });
+    } catch(error:any) { fail(b,error.message); return; }
   }
   const item = p.item;
   if (

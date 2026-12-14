@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.11
+
+- Journal normalized Muse usage and send the same record to flattrace-pi when loaded. Preserve missing counters as unknown on tool-enabled turns and flag unverified client versions.
+
 ## 0.2.10
 
 - Prompt caching now works across follow-up requests in print mode.

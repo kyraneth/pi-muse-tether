@@ -199,10 +199,16 @@ describe("Muse broker provider recorded fixture", () => {
       {},
     ).result();
     expect(final.stopReason).toBe("stop");
-    expect(final.usage.input).toBe(43);
+    // Missing cacheWrite is never zero-guessed: input and cacheWrite stay
+    // null with reason while observed output/cacheRead are still reported.
+    expect(final.usage.input).toBeNull();
     expect(final.usage.output).toBe(3);
     expect(final.usage.cacheRead).toBe(77);
+    expect(final.usage.cacheWrite).toBeNull();
     expect(final.usage.totalTokens).toBe(21);
+    expect(final.usage.transport.contextTokens).toBe(21);
+    expect(final.usage.transport.reason).toMatch(/cache split incomplete|cacheWrite/);
+    expect(final.usage.cost.total).toBeNull();
     expect((final as any).nativeUsage).toHaveLength(2);
   });
   it("refuses an unjournaled result and settles the current Pi request", async () => {

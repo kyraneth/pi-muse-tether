@@ -64,7 +64,10 @@ it("native Pi registers both Spark aliases and prices distinct MSP requests befo
   expect(message.usage).toMatchObject({ input: 18_001, output: 14, cacheRead: 380_000, cacheWrite: 2_000, totalTokens: 200_008 });
   expect(message.nativeUsage).toHaveLength(2);
   expect(message.nativeCumulativeCost).toMatchObject({ usd: 9, partial: true });
-  expect(message.costPartial).toBe(false);
+  expect(message.usage.transport.basis).toBe("msp:session/tokenUsage");
+  expect(message.usage.transport.reason).toMatch(/reasoning not reported separately/);
+  expect(message.usage.cost.basis).toBe("list-price-estimate");
+  expect(message.usage.transport.reconciliation.priceTable).toEqual({ source: "pi-catalog", provider: "meta", model: modelId });
   const picker = wire.find(e => e.id === "picker").data.models.filter((m: any) => m.provider === "pi-muse-tether");
   expect(picker.find((m: any) => m.id === modelId)).toMatchObject({ cost: table.cost, inputLimits: table.inputLimits });
   expect(picker.filter((m: any) => m.id.startsWith("muse-spark-1.3")).map(({id, name}: any) => [id, name])).toEqual([
