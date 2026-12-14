@@ -448,7 +448,7 @@ test("Spark 1.2 catalogue effort guard refuses unsupported turns before submissi
 });
 
 test("omitted Pi effort selects the supported floor on the actual MSP frame, including warm turns", async () => {
-  const f = fixture({model:"muse-ember-1.0", catalogueEfforts:["ultra", "high", "minimal"]});
+  const f = fixture({model:"muse-ember-1.1", catalogueEfforts:["ultra", "high", "minimal"]});
   try {
     await f.host.open();
     let turn = await f.host.submitInput("first fixture turn");

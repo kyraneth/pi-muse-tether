@@ -94,10 +94,10 @@ cmp "$scratch/unset.registrations" "$scratch/off.registrations"
 cmp "$scratch/unset.registrations" "$scratch/strict.registrations"
 printf 'Native search registration: unset/off/strict unchanged; on registers only two display renderers.\n'
 
-# Cold tether cache with the vendor's own saved catalogue, but no real login or client.
+# Cold tether cache with a synthetic catalogue staged at the vendor's saved-catalogue path; no real login or client.
 fixture="$repo/tests/fixtures/provider-catalog-window.json"
 node -e 'const fs = require("node:fs"); const c = require(process.argv[1]); c.profileId = "fixture";
-  c.models = [{...c.models[0], profileId:c.profileId, modelId:"muse-ember-1.0", displayLabel:"Muse Ember"}];
+  c.models = [{...c.models[0], profileId:c.profileId, modelId:"muse-ember-1.1", displayLabel:"Muse Ember"}];
   fs.writeFileSync(process.argv[2], JSON.stringify(c));' "$fixture" "$scratch/catalogue.json"
 cp "$scratch/catalogue.json" "$scratch/data/muse/model-catalog/6d657461__p66697874757265.json"
 [[ ! -e "$scratch/cache/pi-muse-tether" ]]
@@ -105,7 +105,7 @@ live=(env PI_MUSE_TETHER_LIVE=1 CATALOG_ENTRY_REQUIRE_VENDOR_SEED=1)
 list cold "${live[@]}" "CATALOG_ENTRY_FIXTURE=$scratch/catalogue.json" "CATALOG_ENTRY_CALLS=$scratch/cold.calls"
 cmp "$scratch/catalogue.json" "$scratch/data/muse/model-catalog/6d657461__p66697874757265.json"
 grep -Fq '"method": "model/list"' "$scratch/cold.calls"
-if [[ $(rows cold) != $'echo\nmuse-ember-1.0' ]]; then
+if [[ $(rows cold) != $'echo\nmuse-ember-1.1' ]]; then
   printf 'Cold picker failed to register the stubbed authoritative catalogue.\n' >&2; exit 1
 fi
 

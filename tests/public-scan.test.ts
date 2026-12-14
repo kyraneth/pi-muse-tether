@@ -84,6 +84,10 @@ describe("synthetic values stay clear and generic leaks are caught", () => {
     expect(scanText(`repository ${term}; ${term} directory; workspaceRoot; ${term} = resolve(...)`, policy)).toEqual([]);
   });
 
+  it.each(["session", "must verify"])("rejects operator shorthand ending in %s", suffix => {
+    expect(scanText(fragments("r", "oot ", suffix), policy)).toEqual([{kind: "internal-operator-jargon"}]);
+  });
+
   it("catches generic credential, assignment and host shapes", () => {
     const token = fragments("ghp_", "x".repeat(40));
     expect(scanText(`token ${token}`, policy).map(f => f.kind)).toEqual(["credential"]);

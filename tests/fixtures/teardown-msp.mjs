@@ -8,7 +8,7 @@ const mode = basename(process.env.MUSE_WIRE_DIR);
 const log = join(process.env.MUSE_WIRE_DIR, 'fixture.jsonl');
 const record = (kind, fields = {}) => appendFileSync(log, JSON.stringify({ kind, pid: process.pid, ...fields }) + '\n');
 if (process.argv.includes('--version')) {
-  console.log('Muse Code 1.4.14 (1.4.14-R7309.1)');
+  console.log(mode === 'ledger-routes' ? 'Muse Code 1.4.26' : 'Muse Code 1.4.14 (1.4.14-R7309.1)');
 } else if (process.argv[2] === 'skills') {
   if (mode === 'inventory') {
     // Hold until killed; this keeps the child observable without a timer.
@@ -33,7 +33,7 @@ if (process.argv.includes('--version')) {
     const reply = result => write({ id, result });
     switch (method) {
       case 'initialize':
-        reply({ protocolVersion: '1', serverInfo: { name: 'fixture', version: '1.4.14' }, schema: { fingerprint: EXPECTED_SCHEMA_FINGERPRINT }, sessionDurability: 'ephemeral', grantedCapabilities: ['sessionMcp', 'rawLog'], experimentalApi: true });
+        reply({ protocolVersion: '1', serverInfo: { name: 'fixture', version: '1.4.14' }, schema: { fingerprint: EXPECTED_SCHEMA_FINGERPRINT }, sessionDurability: 'ephemeral', grantedCapabilities: mode === 'ledger-routes' ? ['sessionMcp'] : ['sessionMcp', 'rawLog'], experimentalApi: true });
         break;
       case 'session/start':
         reply({ session: { sessionId, permissionState: { reviewerAuthority: 'human' } }, viewCursor: '0' });

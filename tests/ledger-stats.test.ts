@@ -7,7 +7,7 @@ import { museDoctor } from '../src/doctor.js';
 const rows = [
   { type: 'request', origin: 'live', requestedModel: 'muse-spark-1.3' },
   { type: 'vendor_retry_scheduled', origin: 'live', requestedModel: 'muse-spark-1.3' },
-  { type: 'tool_schema_refusal', origin: 'live', requestedModel: 'muse-ember-1.0' },
+  { type: 'tool_schema_refusal', origin: 'live', requestedModel: 'muse-ember-1.1' },
   { type: 'episode_start', origin: 'test', requestedModel: 'echo' },
   { type: 'episode_start', origin: 'proof', requestedModel: 'echo' },
   // Pre-0.2.1 rows carry no origin; some are live, some are fixture leftovers.
@@ -28,7 +28,7 @@ it('counts live rows only and names every excluded bucket', async () => {
     const summary: any = await summarizeMuseLedger(path);
     expect(summary).toMatchObject({ path, present: true, rows: 8, counted: { origin: 'live', rows: 3 } });
     expect(summary.live.byType).toEqual({ request: 1, tool_schema_refusal: 1, vendor_retry_scheduled: 1 });
-    expect(summary.live.byModel).toEqual({ 'muse-spark-1.3': 2, 'muse-ember-1.0': 1 });
+    expect(summary.live.byModel).toEqual({ 'muse-spark-1.3': 2, 'muse-ember-1.1': 1 });
     expect(Object.fromEntries(summary.excluded.map((bucket: any) => [bucket.kind, bucket.rows]))).toEqual({ test: 1, proof: 1, unknown: 2, unreadable: 1 });
     for (const bucket of summary.excluded) expect(bucket.reason.length).toBeGreaterThan(0);
   } finally { rmSync(root, { recursive: true, force: true }); }

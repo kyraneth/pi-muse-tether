@@ -16,7 +16,7 @@ it("native Pi registers both Spark aliases and prices distinct MSP requests befo
   await writeFile(join(agent, "settings.json"), JSON.stringify({ retry: { enabled: false }, compaction: { enabled: false } }));
   const { models, ...catalog } = JSON.parse(await readFile(new URL("fixtures/provider-catalog-window.json", import.meta.url), "utf8"));
   const catalogPath = join(root, "catalog.json"), calls = join(root, "calls.jsonl");
-  await writeFile(catalogPath, JSON.stringify({ ...catalog, models: [...models, { ...models[0], modelId: "muse-ember-1.0", displayLabel: "Muse Ember" }] }));
+  await writeFile(catalogPath, JSON.stringify({ ...catalog, models: [...models, { ...models[0], modelId: "muse-ember-1.1", displayLabel: "Muse Ember" }] }));
   const child = spawn(pi, ["-ne", "-ns", "-np", "-nc", "--no-mcp", "--mode", "rpc",
     "--provider", "pi-muse-tether", "--model", modelId, "--thinking", "minimal", "--tools", "read",
     "--session-dir", join(root, "sessions"), "-e", resolve("tests/recipe-reference-native-fixture.ts")], {

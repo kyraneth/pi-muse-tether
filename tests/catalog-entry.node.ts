@@ -183,10 +183,17 @@ test("native Pi agent runs on either provider do not discover; explicit doctor r
 
 const current = JSON.parse(await readFile(join(here, "fixtures/provider-catalog-window.json"), "utf8"));
 // Unverified contributor support: normal registration stays fully dynamic.
-current.models.push({...current.models[0], modelId:"muse-ember-1.0", displayLabel:"Muse Ember"});
+// Synthetic row carrying the windows the official Muse Code 1.4.28-R10562.1
+// catalogue reported for Ember 1.1 on 2026-12-08: 1,007,997 context,
+// 128,000 output, cost null, all six efforts. Pi must register exactly these.
+const EMBER_EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];
+const ember = {...current.models[0], modelId:"muse-ember-1.1", displayLabel:"Muse Ember 1.1",
+  contextLimit:1_007_997, outputLimit:128_000, cost:null,
+  variants:[...EMBER_EFFORTS], defaultReasoningEffort:"high"};
+current.models.push(ember);
 for (const row of current.models) {
-  for (const pickerId of row.modelId === "muse-ember-1.0" ? [row.modelId] : [row.modelId, `${row.modelId}-contributor`])
-  for (const effort of row.variants) test(`real Pi loader selects ${pickerId} at ${effort}, no inference`, async () => {
+  for (const pickerId of row === ember ? [row.modelId] : [row.modelId, `${row.modelId}-contributor`])
+  for (const effort of row === ember ? EMBER_EFFORTS : row.variants) test(`real Pi loader selects ${pickerId} at ${effort}, no inference`, async () => {
     const result = await entry(current, pickerId, effort);
     assert.equal(result.code, 0, result.stderr);
     assert.doesNotMatch(result.stdout + result.stderr, /Using custom model id/);

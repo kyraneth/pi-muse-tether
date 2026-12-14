@@ -4,7 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, readlink, stat, symlink, utim
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 
-const model = 'muse-ember-1.0';
+const model = 'muse-ember-1.1';
 const nonRoot = process.getuid !== undefined && process.getuid() !== 0;
 
 async function run(layout: 'hard-ro' | 'granted' | 'writable', mode: 'list' | 'turn', seedCatalog = false, failure?: 'catalog' | 'skills' | 'replaced-login') {
@@ -90,7 +90,7 @@ it.skipIf(!nonRoot)('real non-root Pi lists provider models on hard read-only ve
   const result = await run('hard-ro', 'list');
   expect(result.wire.filter(event => event.kind === 'catalog').map(event => event.source)).toEqual(['providerCatalog']);
   expect(result.code, result.stderr).toBe(0);
-  expect(result.stdout).toMatch(/pi-muse-tether\s+muse-ember-1\.0/);
+  expect(result.stdout).toMatch(/pi-muse-tether\s+muse-ember-1\.1/);
   expect(result.scratch).toEqual([]);
   await isolated(result);
 }, 0);
@@ -120,7 +120,7 @@ for (const [failure, mode, visible] of [
   it.skipIf(!nonRoot)(`real non-root Pi handles vendor startup failure: ${failure}`, async () => {
     const result = await run('hard-ro', mode, mode === 'turn', failure);
     if (visible) expect(result.stdout + result.stderr).toContain(visible);
-    else expect(result.stdout).not.toMatch(/pi-muse-tether\s+muse-ember-1\.0/);
+    else expect(result.stdout).not.toMatch(/pi-muse-tether\s+muse-ember-1\.1/);
     expect(result.wire.filter(event => event.kind === 'denied' || event.kind === 'turn')).toEqual([]);
     if (failure === 'replaced-login') {
       const skills = result.wire.find(event => event.kind === 'skills');

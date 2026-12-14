@@ -11,6 +11,7 @@ describe("production ledger append guard (synthetic production target)", () => {
     ["proof", "append('proof');", 1],
     ["same guard run masquerading as live", "append('live', process.env.PI_MUSE_TETHER_TEST_RUN_ID);", 1],
     ["overwritten prefix", "fs.writeFileSync(path, JSON.stringify({origin:'live',data:'changed'})+'\\n');append('live');", 1],
+    ["same-length prefix rewrite", "const original=fs.readFileSync(path,'utf8');fs.writeFileSync(path,original.replace('original','modified'));", 1],
     ["malformed tail", "fs.appendFileSync(path, '{bad JSON}\\n');", 1],
     ["missing initially", "append('live');", 0],
   ])("handles %s", (name, change, expected) => {
@@ -28,6 +29,11 @@ describe("production ledger append guard (synthetic production target)", () => {
       expect(result.status, result.stdout + result.stderr).toBe(expected);
       const proof = JSON.parse(readFileSync(receipt, "utf8"));
       expect(proof.changed.includes(path)).toBe(Boolean(expected));
+      if (name === "same-length prefix rewrite") {
+        expect(proof.before[path].bytes).toBe(proof.after[path].bytes);
+        expect(proof.before[path].ino).toBe(proof.after[path].ino);
+        expect(proof.ledgerErrors[path]).toBe("ledger prefix changed");
+      }
       if (name === "live") expect(readFileSync(path,"utf8")).toBe(prefix + '{"origin":"live"}\n');
     } finally { rmSync(dir, {recursive:true,force:true}); }
   });

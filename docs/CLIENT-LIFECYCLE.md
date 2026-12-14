@@ -61,6 +61,15 @@ may be materialized again when a new host opens. Pi, the tether ledger and
 qualification evidence still use their own configured paths, which must be
 writable when used. Account access is still required for live use.
 
+A refresh only reports what the client has. Muse Code 1.4.28-R10562.1 offers no
+catalogue refresh request, freshness marker or ready notification, and a cold
+or stale native catalogue can still answer with bundled or out-of-date rows. On
+2026-12-08 `/muse-doctor refresh` read a stale catalogue without Ember 1.1.
+Opening and exiting the official Muse Code UI under the same account, without
+sending a prompt, populated the native catalogue, and the next refresh exposed
+Ember 1.1. This is an observed workaround, not a guarantee. A headless refresh
+is not yet available.
+
 ## Batching is a capability, not a build string
 
 A new build is not denied for lacking qualification evidence: it runs sequential
@@ -96,7 +105,7 @@ same Pi user entry. Cancellation does not undo tools that Pi already ran.
 
 For an opt-in live check, start isolated Pi RPC with the Muse extension, a
 copied official binary, a separate ledger and the account owner's existing
-login link. Select `pi-muse-tether/muse-ember-1.0` at `minimal` and send one
+login link. Select `pi-muse-tether/muse-ember-1.1` at `minimal` and send one
 short `prompt`. On the first observed native start (or `turn_admitted` ledger
 row), send `{"id":"abort","type":"abort"}` on the same RPC stdin. Pi's initial
 `agent_start` is not evidence of Muse admission. Check the RPC abort response

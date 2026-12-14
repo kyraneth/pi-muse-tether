@@ -10,11 +10,12 @@ import { registerMuseExtension } from "../index.js";
 import { museCatalogAssessment, museCatalogModels } from "../src/catalog.js";
 import { museModelRoute, museResponseIdentity } from "../src/model-route.js";
 const catalog = JSON.parse(readFileSync(new URL("./fixtures/provider-catalog-window.json", import.meta.url), "utf8"));
-const ember = {...catalog.models[0], modelId:"muse-ember-1.0", displayLabel:"Muse Ember"};
+// Windows observed on the official 1.4.28-R10562.1 catalogue for Ember 1.1.
+const ember = {...catalog.models[0], modelId:"muse-ember-1.1", displayLabel:"Muse Ember", contextLimit:1_007_997, outputLimit:128_000, cost:null};
 afterEach(() => {vi.unstubAllEnvs(); vi.resetAllMocks();});
 
-it.each(["muse-ember-1.0", "muse-future-2.0"])("exposes %s normally without inventing a contributor route or price", modelId => {
-  const ember = {...catalog.models[0], modelId, displayLabel:"Unverified Muse"};
+it.each(["muse-ember-1.1", "muse-future-2.0"])("exposes %s normally without inventing a contributor route or price", modelId => {
+  const ember = {...catalog.models[0], modelId, displayLabel:"Unverified Muse", contextLimit:1_007_997, outputLimit:128_000, cost:null};
   const models = museCatalogModels({...catalog, models:[ember]});
   expect(models.map(m => m.id)).toEqual([ember.modelId]);
   expect(museModelRoute(`${ember.modelId}-contributor`)).toBeUndefined();
@@ -42,7 +43,7 @@ it.each([null, "echo", "other-model", "muse-bad id", "--muse-flag"])("rejects ma
   expect(museCatalogAssessment(invalid).diagnostics.rejectedRoutes).toEqual([`${String(modelId)}: invalid Muse model ID shape`]);
 });
 
-it.each(["muse-ember-1.0-contributor", "muse-contributor"])("skips reserved native ID %s with a named diagnostic, without dropping other models", modelId => {
+it.each(["muse-ember-1.1-contributor", "muse-contributor"])("skips reserved native ID %s with a named diagnostic, without dropping other models", modelId => {
   const mixed = {...catalog, models:[{...ember,modelId}, ember, ...catalog.models]};
   expect(museCatalogModels(mixed)).toEqual(museCatalogModels({...mixed,models:mixed.models.slice(1)}));
   expect(museCatalogAssessment(mixed).diagnostics.rejectedRoutes).toEqual([`${modelId}: reserved local -contributor suffix`]);

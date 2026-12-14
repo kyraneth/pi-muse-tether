@@ -1,4 +1,5 @@
 import {it,expect,afterEach} from 'vitest';
+import {assertTetherPrompt} from 'pi-tether-core/description';
 import {openFixtureHost,fixtureState} from './fixture-host.ts';
 
 // Muse 1.4.15 starts session MCP after session/start (measured live: "starting"
@@ -35,13 +36,23 @@ it.each([
  await expect(openFixtureHost(options() as any)).rejects.toThrow(message);
 });
 
-it('private prompt names an empty tether-owned workspace and trusts only it',async()=>{
+it('stages the declared Pi prompt bytes and trusts only the empty tether workspace',async()=>{
  const {mkdtemp,readFile,readdir,rm}=await import('node:fs/promises');
  const {tmpdir}=await import('node:os');const {join}=await import('node:path');
  const {writePromptSettings,privateWorkspace}=await import('../src/settings.ts');
  const root=await mkdtemp(join(tmpdir(),'muse-private-ws-'));
  try {
-  await writePromptSettings(root,'PROMPT',['read']);
+  const original = 'Exact Pi café instructions.  \n';
+  await writePromptSettings(root,original,['read']);
+  const settings = JSON.parse(await readFile(join(root,'config/muse/settings.json'),'utf8'));
+  const details = await readFile(new URL('../docs/DETAILS.md', import.meta.url), 'utf8');
+  assertTetherPrompt(new URL('../', import.meta.url), {
+   original,
+   stagedSystem: settings.run.system_prompt,
+   // The official client retains context outside the replace-mode field.
+   clientGuidanceSource: details.match(/Developer workspace, permissions and memory context remain:[^.]+\./)?.[0],
+  });
+  expect(settings.run).not.toHaveProperty('developer_prompt');
   expect(await readdir(privateWorkspace(root))).toEqual([]);
   const trust=JSON.parse(await readFile(join(root,'config/muse/trust.json'),'utf8'));
   expect(trust).toEqual({schema_version:1,projects:{[privateWorkspace(root)]:{decision:'trusted'}}});

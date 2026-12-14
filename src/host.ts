@@ -1066,7 +1066,7 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
     if (batchReason) host.degradeBatches(batchReason);
     else if (host.batches) featureActive(options.clientBuild ?? "unknown build","rawLog");
     void spawned.child.exit.then((exit) => host!.hostExited(exit));
-    // These pre-open frames cannot belong to a newly created root session.
+    // These pre-open frames cannot belong to the session we are about to start.
     held.length = 0;
     return await host.open();
   } catch (error) {

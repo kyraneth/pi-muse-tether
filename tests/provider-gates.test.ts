@@ -15,7 +15,7 @@ describe("pre-spawn Muse boundaries", () => {
     vi.stubEnv("PI_MUSE_TETHER_STRICT", "1");
     try {
       const onPayload = vi.fn();
-      const result = await qualifiedStream({...model,id:"muse-ember-1.0"}, {messages:[message],tools:[]}, {onPayload}).result();
+      const result = await qualifiedStream({...model,id:"muse-ember-1.1"}, {messages:[message],tools:[]}, {onPayload}).result();
       expect(result.stopReason).toBe("error");
       expect(result.errorMessage).toContain("PI_MUSE_TETHER_STRICT=1 refuses");
       expect(openMuseHost).not.toHaveBeenCalled();

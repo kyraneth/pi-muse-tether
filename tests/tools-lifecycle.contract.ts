@@ -338,6 +338,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
   const view=f.ledgerRecords.find((row:any)=>row.type==="tool_result_truncated_view");
   const unknown=f.ledgerRecords.find((row:any)=>row.type==="tool_result_unverified_view");
+  expect(warn).toHaveBeenCalledTimes(strict?0:1);
   if(strict) {
    expect(last.errorMessage).toMatch(mutation==="none" ? /STRICT=1 refuses Muse model-output truncation/ : /complete lines differ/);
    expect(view).toBeUndefined();expect(unknown).toBeUndefined();

@@ -1,10 +1,20 @@
 # pi-muse-tether
 
-Use your Meta Muse Code subscription in [Pi](https://pi.dev) through the official Muse Code client. You keep Pi’s conversation, tools and hooks without setting up an API key. Start Pi with `PI_MUSE_TETHER_LIVE=1` to use live models.
+Use your Meta Muse Code subscription in [Pi](https://pi.dev) through the official Muse Code client in an empty temporary workspace; Pi runs your tools and keeps your history, with Pi's system prompt preserved, plus the client's own guidance.
 
 ## How it works
 
-The tether starts Muse Code with Pi’s system prompt in an empty temporary workspace. Muse doesn’t load your project’s own rules files or run its built-in skills and workflows. Pi runs tool requests in **your working directory** with your usual checks, saves the results and sends them back.
+- **Client:** Uses the official Muse Code client.
+- **Access:** Uses your Meta Muse Code subscription.
+- **System prompt:** Preserves Pi's system prompt text byte for byte.
+- **Client guidance:** The client adds its own instructions or context.
+- **Tools:** Pi runs your tools.
+- **History:** Pi keeps your conversation history.
+- **Workspace:** The client starts in an empty temporary workspace.
+
+Muse doesn’t load your project’s own rules files or run its built-in skills and workflows. Pi runs tool requests in **your working directory** with your usual checks, saves the results and sends them back. Muse’s own workspace, permissions and memory context remain even in the default replacement mode. If a client doesn’t support replacement, the tether can append the Pi instructions instead and reports the change. [Prompt and client details](docs/DETAILS.md)
+
+Start Pi with `PI_MUSE_TETHER_LIVE=1` to use live models.
 
 ```mermaid
 flowchart LR
@@ -69,7 +79,7 @@ Pi runs tools one at a time unless the exact client build has passed [parallel t
 
 The picker uses Muse’s model list, context and output limits, and thinking levels. Unsupported levels are refused before sending.
 
-Choose the plain model ID for **Normal** or an ID ending in `-contributor` for **Contributor** where offered. Spark 1.2, Wonder 1.0 and Wonder Full 1.0 offer both. Ember 1.0 is Normal only.
+Choose the plain model ID for **Normal** or an ID ending in `-contributor` for **Contributor** where offered. Spark 1.2, Wonder 1.0 and Wonder Full 1.0 offer both. Ember 1.1 is Normal only.
 
 **Exception: Spark 1.3 is Contributor only.** Both `muse-spark-1.3` (the old name) and `muse-spark-1.3-contributor` select Contributor mode.
 
@@ -92,6 +102,7 @@ This independent project isn’t affiliated with Meta or Muse. It uses the offic
 ## Troubleshooting
 
 - **Only `Muse echo (offline fixture)` appears:** Start with `PI_MUSE_TETHER_LIVE=1 pi`, sign in and run `/muse-doctor refresh`.
+- **A model you expect is missing after `/muse-doctor refresh`:** The refresh shows only what the Muse client currently holds. Opening and closing the official Muse Code app once, without sending a prompt, has refreshed its list; this isn’t guaranteed. See [client lifecycle](https://github.com/kyraneth/pi-muse-tether/blob/main/docs/CLIENT-LIFECYCLE.md).
 - **Empty catalogue on some cloud networks:** Try `muse exec` directly. If it also fails on IPv6, try IPv4 or another network.
 - **Client not found or `Muse binary must be absolute`:** Set `PI_MUSE_TETHER_BINARY` to the executable’s absolute path.
 - **Client version refused:** Check `/muse-doctor`. Update clients older than 1.4.14. For clients above 1.4.25, unset `PI_MUSE_TETHER_STRICT_VERSION` if you accept an untested version.
@@ -99,7 +110,7 @@ This independent project isn’t affiliated with Meta or Muse. It uses the offic
 
 ## Versions
 
-**0.2.11** improves how Pi records Muse token usage. [Changelog](https://github.com/kyraneth/pi-muse-tether/blob/main/CHANGELOG.md) · [Releases](https://github.com/kyraneth/pi-muse-tether/releases)
+**0.2.12** updates the description to match how the connector handles Pi’s prompt, tools and history. [Changelog](https://github.com/kyraneth/pi-muse-tether/blob/main/CHANGELOG.md) · [Releases](https://github.com/kyraneth/pi-muse-tether/releases)
 
 Part of the Pi tether family:
 

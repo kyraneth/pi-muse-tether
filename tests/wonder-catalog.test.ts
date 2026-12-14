@@ -4,12 +4,12 @@ import { museCatalogAssessment, museCatalogModels, museResponseIdentity } from "
 import { museModelRoute } from "../src/model-route.js";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 const catalog = JSON.parse(readFileSync(new URL("./fixtures/provider-catalog-window.json", import.meta.url), "utf8"));
-catalog.models.push({...catalog.models[0], modelId:"muse-ember-1.0", displayLabel:"Muse Ember"});
+catalog.models.push({...catalog.models[0], modelId:"muse-ember-1.1", displayLabel:"Muse Ember"});
 
 describe("hand-written synthetic provider catalogue", () => {
   it("registers every catalogue row with its own limits and effort maps", () => {
     const models = museCatalogModels(catalog);
-    expect(models.map(m => m.id)).toEqual(["muse-wonder-1.0", "muse-wonder-1.0-contributor", "muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor", "muse-spark-1.3", "muse-spark-1.3-contributor", "muse-spark-1.2", "muse-spark-1.2-contributor", "muse-ember-1.0"]);
+    expect(models.map(m => m.id)).toEqual(["muse-wonder-1.0", "muse-wonder-1.0-contributor", "muse-wonder-full-1.0", "muse-wonder-full-1.0-contributor", "muse-spark-1.3", "muse-spark-1.3-contributor", "muse-spark-1.2", "muse-spark-1.2-contributor", "muse-ember-1.1"]);
     for (const m of models) {
       const row = catalog.models.find((r: any) => r.modelId === museModelRoute(m.id)?.modelId);
       expect(m.contextWindow).toBe(row.contextLimit);

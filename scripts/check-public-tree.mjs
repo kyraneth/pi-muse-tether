@@ -27,7 +27,7 @@ export const publicPatterns = [
   ['credential-assignment', /(?:password|api[_-]?key|access[_-]?token|secret)\s*[:=]\s*["'][A-Za-z0-9_+\/-]{20,}["']/i],
   ['internal-host', /\b(?:[a-z0-9-]+\.)+(?:lan|internal|local)\b(?![.\w-])/i],
   ['personal-email', /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/i],
-  ['internal-operator-jargon', /\broot(?:-owned|[-\s]+only|\s+(?:live authorization|must\s+(?:stop|compare)|cancellation|joins|proof))\b/i],
+  ['internal-operator-jargon', /\broot(?:-owned|[-\s]+only|\s+(?:live authorization|must\s+(?:stop|compare|verify)|cancellation|joins|proof|session))\b/i],
 ];
 
 // Decode string/regex escape sequences (\u{...}, \uXXXX, \xXX) anywhere,

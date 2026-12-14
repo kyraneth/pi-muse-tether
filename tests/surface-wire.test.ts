@@ -2,12 +2,12 @@ import { museDoctor } from "../src/doctor.js";
 import { flushMuseLedger, museLedgerPath } from "../src/request-ledger.js";
 import { it, expect, vi, afterEach } from "vitest";
 import { Connection } from "@muse-code/sdk";
-import { MuseHost, openMuseHost } from "../src/host.js";
+import { MuseHost, discoverMuseCatalog, openMuseHost } from "../src/host.js";
 import { museEffort } from "../src/thinking-config.js";
 import { setQuotaListener } from "../src/rate-limit.js";
-import { mkdtemp, writeFile, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 afterEach(() => {
   vi.unstubAllEnvs();
   setQuotaListener(undefined);
@@ -192,6 +192,66 @@ it("version gate prevents spawning serve for unqualified executable", async () =
     }),
   ).rejects.toThrow(/Unqualified Muse/);
   expect((await readFile(log, "utf8")).trim()).toBe("--version");
+});
+
+it("records client routing and missing rawLog fallback in the ledger without a startup warning", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "muse-ledger-routes-"));
+  vi.stubEnv("XDG_STATE_HOME", dir);
+  vi.stubEnv("PI_MUSE_TETHER_STRICT_VERSION", "0");
+  const wire = join(dir, "ledger-routes");
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    await mkdir(wire);
+    await writeFile(join(wire, "fixture.jsonl"), "");
+    vi.stubEnv("MUSE_WIRE_DIR", wire);
+    const host = await openMuseHost({
+      cwd: dir, tools: ["read"], promptMode: "none", echo: true, toolBatches: true,
+      binary: resolve("tests/fixtures/teardown-msp.mjs"),
+    });
+    try {
+      expect(host.batches).toBe(false);
+      await flushMuseLedger();
+      const rows = (await readFile(museLedgerPath(), "utf8")).trim().split("\n")
+        .map(line => JSON.parse(line)).filter(row => row.processId === host.ledger.processId);
+      expect(rows.find(row => row.type === "client_route")).toMatchObject({
+        build: expect.any(String), client: "1.4.26", sdk: "1.4.14",
+        versionPolicy: "continuing, not yet qualified", promptMode: "none", toolMode: "sequential",
+      });
+      expect(rows.find(row => row.type === "route_degraded")).toMatchObject({
+        build: expect.any(String), feature: "rawLog", reason: "rawLog not granted",
+        fallback: "using sequential tools (no replay)",
+      });
+      expect(warn).not.toHaveBeenCalled();
+    } finally { await host.close(); }
+  } finally {
+    warn.mockRestore();
+    await flushMuseLedger();
+    await rm(dir, {recursive:true, force:true});
+  }
+});
+
+it("allows only explicit post-login catalogue readback with live mode disabled", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "muse-after-login-gate-"));
+  const binary = resolve("tests/fixtures/catalog-discovery.py");
+  const calls = join(dir, "calls.jsonl");
+  const fixture = resolve("tests/fixtures/provider-catalog-window.json");
+  vi.stubEnv("PI_MUSE_TETHER_LIVE", "0");
+  vi.stubEnv("PI_MUSE_TETHER_BINARY", binary);
+  vi.stubEnv("CATALOG_ENTRY_CALLS", calls);
+  vi.stubEnv("CATALOG_ENTRY_FIXTURE", fixture);
+  vi.stubEnv("CATALOG_ENTRY_REQUIRE_VENDOR_SEED", undefined);
+  try {
+    await expect(discoverMuseCatalog()).rejects.toThrow(/requires explicit PI_MUSE_TETHER_LIVE=1/);
+    await expect(openMuseHost({cwd:dir, tools:["read"], promptMode:"none", binary}))
+      .rejects.toThrow(/requires explicit PI_MUSE_TETHER_LIVE=1/);
+    await expect(readFile(calls)).rejects.toMatchObject({code:"ENOENT"});
+
+    expect(await discoverMuseCatalog(undefined, {afterLogin:binary}))
+      .toEqual(JSON.parse(await readFile(fixture, "utf8")));
+    const rows = (await readFile(calls, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+    expect(rows.map(row => row.argv?.[0] ?? row.method))
+      .toEqual(["--version", "serve", "initialize", "initialized", "model/list"]);
+  } finally { await rm(dir, {recursive:true, force:true}); }
 });
 
 it("doctor remains local and reports unqualified client clearly without credentials", async () => {

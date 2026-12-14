@@ -1,0 +1,20 @@
+{
+  "npmDescription": "Use your Meta Muse Code subscription in Pi through the official Muse Code client in an empty temporary workspace; Pi runs your tools and keeps your history, with Pi's system prompt preserved, plus the client's own guidance.",
+  "keywords": [
+    "pi-package",
+    "pi",
+    "muse",
+    "muse-code",
+    "tether",
+    "provider"
+  ],
+  "githubDescription": "Use your Meta Muse Code subscription in Pi through the official Muse Code client in an empty temporary workspace; Pi runs your tools and keeps your history, with Pi's system prompt preserved, plus the client's own guidance.",
+  "githubTopics": [
+    "pi",
+    "pi-package",
+    "muse-code",
+    "llm-provider",
+    "typescript"
+  ],
+  "homepage": "https://github.com/kyraneth/pi-muse-tether#readme"
+}

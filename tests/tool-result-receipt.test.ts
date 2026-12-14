@@ -1,7 +1,7 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {toolResultReceipt,readStoredToolOutput} from "../src/tool-result-receipt.js";
+import {toolResultReceipt,readStoredToolOutput,UnverifiedTruncatedView} from "../src/tool-result-receipt.js";
 import {header, projection, visible, omittedOffset} from "./fixtures/no-save-tool-output.js";
 const real=JSON.parse(readFileSync(new URL("./fixtures/tool-errors.json",import.meta.url),"utf8"));
 const errorItem=real.frames[0].frame.params.item;
@@ -47,6 +47,26 @@ describe("MSP 1.4.14 exact tool result receipts",()=>{
     omittedOffsetBytes:omittedOffset,omittedByteLen:273247-omittedOffset,
     sha256:createHash("sha256").update(projection.slice(omittedOffset)).digest("hex"),
     modelOutputTruncation:{bannerBytes:Buffer.byteLength(header)}})]);
+ });
+ it.each([["empty", ""], ["whole", "α🙂tail"]])("refuses a no-save banner with a non-proper projection prefix (%s)",(_,prefix)=>{
+  const result={content:[{type:"text" as const,text:"α🙂tail"}]}, views:any[]=[];
+  expect(()=>toolResultReceipt({status:"completed",truncated:true,visibleOutput:header+prefix},result,undefined,undefined,undefined,v=>views.push(v)))
+   .toThrow(UnverifiedTruncatedView);
+  expect(views).toEqual([]);
+ });
+ it("reconciles the observed newline-free no-save tool result",()=>{
+  // The official oneline probe returned a 65,536-byte view of 120,000 bytes.
+  const text="abc ".repeat(120000 / "abc ".length);
+  const banner=header.replace("266.8KB","117.2KB");
+  const cut=65536-Buffer.byteLength(banner+"…");
+  const visibleOutput=banner+text.slice(0,cut)+"…";
+  const result={content:[{type:"text" as const,text}]}, views:any[]=[];
+  expect(toolResultReceipt({status:"completed",truncated:true,visibleOutput},result,undefined,undefined,undefined,v=>views.push(v))).toBe(result);
+  expect(views).toEqual([{
+   visibleBytes:65536,projectionBytes:120000,omittedOffsetBytes:cut,omittedByteLen:120000-cut,
+   sha256:createHash("sha256").update(text.slice(cut)).digest("hex"),ellipsisIdentity:"generated",candidateOmittedOffsetsBytes:[cut],
+   modelOutputTruncation:{bannerBytes:Buffer.byteLength(banner)},sources:[{partIndex:0,partOffsetBytes:cut,byteLen:120000-cut}],
+  }]);
  });
  it("reports redaction offsets in the original MSP view, including banner bytes",()=>{
   const first="α bearer permission. tail\n", second="🙂 bearer permission. tail suffix";

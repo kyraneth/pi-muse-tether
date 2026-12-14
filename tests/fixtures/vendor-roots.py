@@ -70,7 +70,7 @@ for line in sys.stdin:
         result = {'source': 'providerCatalog' if official else 'bundledCatalog', 'models': []}
         if official:
             result.update(providerId='meta', profileId='fixture-profile', models=[{
-                'modelId': 'muse-ember-1.0', 'displayLabel': 'Fixture Ember',
+                'modelId': 'muse-ember-1.1', 'displayLabel': 'Fixture Ember',
                 'contextLimit': 200704, 'outputLimit': 32000, 'providerId': 'meta',
                 'profileId': 'fixture-profile', 'defaultReasoningEffort': 'high', 'variants': ['minimal', 'high']}])
         record('catalog', source=result['source'])

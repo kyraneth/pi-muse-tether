@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.12
+
+- Keep the npm description, README tagline and release card in sync with how the connector handles Pi’s prompt, tools and history. Update the shared core dependency to 0.1.4.
+
 ## 0.2.11
 
 - Journal normalized Muse usage and send the same record to flattrace-pi when loaded. Preserve missing counters as unknown on tool-enabled turns and flag unverified client versions.

@@ -1,8 +1,19 @@
 {
   "name": "pi-muse-tether",
-  "version": "0.2.11",
+  "version": "0.2.12",
   "type": "module",
-  "description": "Use your Meta Muse Code subscription in Pi through the official Muse Code client while Pi keeps your prompt, tools, and history.",
+  "description": "Use your Meta Muse Code subscription in Pi through the official Muse Code client in an empty temporary workspace; Pi runs your tools and keeps your history, with Pi's system prompt preserved, plus the client's own guidance.",
+  "piTether": {
+    "prompt": "exact",
+    "tools": "pi",
+    "history": "pi",
+    "client": "official Muse Code client",
+    "subscription": "Meta Muse Code",
+    "workspace": "empty-temp",
+    "additions": [
+      "client-guidance"
+    ]
+  },
   "license": "MIT",
   "keywords": [
     "pi-package",
@@ -36,7 +47,7 @@
   ],
   "dependencies": {
     "@muse-code/sdk": "1.4.14",
-    "pi-tether-core": "0.1.3"
+    "pi-tether-core": "0.1.4"
   },
   "main": "index.ts",
   "pi": {
