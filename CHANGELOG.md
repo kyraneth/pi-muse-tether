@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When Pi adds tools during a turn, such as through `tool_search`, the turn now continues with the tools Muse already has instead of failing with “Muse binding changed during unfinished work”. Muse gets the new tools with your next message.
+
 ## 0.2.12
 
 - Keep the npm description, README tagline and release card in sync with how the connector handles Pi’s prompt, tools and history. Update the shared core dependency to 0.1.4.

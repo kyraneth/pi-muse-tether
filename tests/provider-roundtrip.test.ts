@@ -13,9 +13,11 @@ const control = vi.hoisted(() => ({
   submitEntered: undefined as (() => void) | undefined,
   submitted: 0,
   closed: undefined as (() => void) | undefined,
+  opened: [] as string[][],
 }));
 vi.mock("../src/host.js", () => ({
   openMuseHost: async (opts: any) => {
+    control.opened.push([...opts.tools]);
     control.openEntered?.();
     if (control.openGate) await control.openGate;
     let child: any;
@@ -174,6 +176,7 @@ afterEach(async () => {
   control.submitEntered = undefined;
   control.submitted = 0;
   control.closed = undefined;
+  control.opened = [];
 });
 describe("Muse broker provider recorded fixture", () => {
   it("surfaces approved MCP call to Pi and resolves it only from the journaled Pi result", async () => {
@@ -210,6 +213,34 @@ describe("Muse broker provider recorded fixture", () => {
     expect(final.usage.transport.reason).toMatch(/cache split incomplete|cacheWrite/);
     expect(final.usage.cost.total).toBeNull();
     expect((final as any).nativeUsage).toHaveLength(2);
+  });
+  it("finishes the turn with the bound tools when Pi adds tools mid-turn, then rebinds with them", async () => {
+    let entries: any[] = [];
+    setSessionManager({ getSessionId: () => "tools-added", getBranch: () => entries });
+    const first = await streamViaMuse(model, { messages: [user], tools }, {}).result();
+    const call = first.content.find((x: any) => x.type === "toolCall") as any;
+    const result = resultFor(call);
+    entries = [{ id: "journal-entry", type: "message", message: result }];
+    const grown = [...tools, { name: "added", description: "loaded by tool_search", parameters: Type.Object({}) }];
+    const final = await streamViaMuse(model, { messages: [user, first, result], tools: grown }, {}).result();
+    expect(final.stopReason).toBe("stop");
+    expect(control.opened).toEqual([["lookup"]]);
+    const next = { role: "user", content: "next request" };
+    const rebound = await streamViaMuse(model, { messages: [user, first, result, final, next], tools: grown }, {}).result();
+    expect(rebound.stopReason).toBe("toolUse");
+    expect(control.opened).toEqual([["lookup"], ["lookup", "added"]]);
+  });
+  it("still refuses a mid-turn change to a bound tool", async () => {
+    let entries: any[] = [];
+    setSessionManager({ getSessionId: () => "tool-changed", getBranch: () => entries });
+    const first = await streamViaMuse(model, { messages: [user], tools }, {}).result();
+    const call = first.content.find((x: any) => x.type === "toolCall") as any;
+    const result = resultFor(call);
+    entries = [{ id: "journal-entry", type: "message", message: result }];
+    const changed = [{ ...tools[0], description: "changed" }];
+    const final = await streamViaMuse(model, { messages: [user, first, result], tools: changed }, {}).result();
+    expect(final.stopReason).toBe("error");
+    expect(final.errorMessage).toMatch(/binding changed during unfinished work/);
   });
   it("refuses an unjournaled result and settles the current Pi request", async () => {
     setSessionManager({
