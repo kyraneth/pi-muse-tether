@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Run from source after npm ci (including its npm cache). Optionally test exact tarball bytes.
+# Run from source after npm ci. Optionally test exact tarball bytes.
 set -euo pipefail
+exec </dev/null
 IFS=: read -ra dirs <<< "$PATH"
 host_path=()
 for dir in "${dirs[@]}"; do
@@ -12,18 +13,17 @@ done
 PATH=$(IFS=:; printf '%s' "${host_path[*]}")
 pi=$(command -v pi) || { printf 'Install Pi on PATH before running this smoke.\n' >&2; exit 1; }
 repo=$(cd "$(dirname "$0")/.." && pwd -P)
-npm_cache=$(npm config get cache)
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/pi-muse-smoke.XXXXXX")
 scratch=$(cd "$scratch" && pwd -P)
 printf 'Installed Pi: %s\nSmoke evidence: %s\n' "$pi" "$scratch"
-mkdir -p "$scratch"/{home,config,data/muse/model-catalog,cache,state,runtime,tmp,agent/npm,cwd}
+mkdir -p "$scratch"/{home,config,data/muse/model-catalog,cache,npm-cache,state,runtime,tmp,agent/npm,cwd}
 chmod 700 "$scratch/runtime"
 clean=(env -i "PATH=$PATH" "HOME=$scratch/home" "TMPDIR=$scratch/tmp"
   "XDG_CONFIG_HOME=$scratch/config" "XDG_CONFIG_DIRS=$scratch/config"
   "XDG_DATA_HOME=$scratch/data" "XDG_DATA_DIRS=$scratch/data"
   "XDG_CACHE_HOME=$scratch/cache" "XDG_STATE_HOME=$scratch/state" "XDG_RUNTIME_DIR=$scratch/runtime"
   "PI_CODING_AGENT_DIR=$scratch/agent" "PI_CODING_AGENT_SESSION_DIR=$scratch/agent/sessions"
-  "npm_config_cache=$npm_cache" MUSE_NO_AUTO_UPDATE=1 PI_OFFLINE=1 PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 CI=1
+  "npm_config_cache=$scratch/npm-cache" MUSE_NO_AUTO_UPDATE=1 PI_OFFLINE=1 PI_TELEMETRY=0 PI_SKIP_VERSION_CHECK=1 CI=1
   "PI_MUSE_TETHER_BINARY=$repo/tests/fixtures/catalog-discovery.py")
 
 if (( $# > 1 )); then
@@ -36,6 +36,21 @@ else
 fi
 printf '%s\n' '{"packages":["npm:pi-muse-tether"]}' > "$scratch/agent/settings.json"
 cd "$scratch/cwd"
+# npm ci can leave tarballs without the packuments required by npm's offline
+# resolver. Fetch the exact runtime pins from the archive, not the checkout.
+specs=$(node -e '
+  const {execFileSync} = require("node:child_process");
+  const {name, dependencies} = JSON.parse(execFileSync("tar", ["-xOf", process.argv[1], "package/package.json"],
+    {stdio:["ignore", "pipe", "inherit"]}));
+  if (name !== "pi-muse-tether" || !Object.keys(dependencies ?? {}).length) throw new Error("Expected a pi-muse-tether tarball with runtime dependencies");
+  for (const [name, version] of Object.entries(dependencies)) {
+    if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/.test(name) || !/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(version))
+      throw new Error("Smoke requires exact registry runtime dependency pins");
+    console.log(`${name}@${version}`);
+  }' "$archive")
+mapfile -t dependencies <<< "$specs"
+printf 'Populating fresh smoke npm cache: %s\n' "${dependencies[*]}"
+"${clean[@]}" npm cache add "${dependencies[@]}" --prefer-online --ignore-scripts --no-audit --no-fund
 "${clean[@]}" npm install --prefix "$scratch/agent/npm" --omit=dev --legacy-peer-deps \
   --offline --ignore-scripts --no-audit --no-fund "$archive"
 if [[ -e "$scratch/agent/npm/node_modules/@earendil-works/pi-ai" ]]; then
@@ -64,11 +79,12 @@ installed="$scratch/agent/npm/node_modules/pi-muse-tether/index.ts"
 registrations() {
   local stage=$1
   shift
-  "${clean[@]}" "$@" node --input-type=module - "$pi_dist/core/extensions/loader.js" "$installed" > "$scratch/$stage.registrations" <<'JS'
+  local probe
+  read -r -d '' probe <<'JS' || [[ -n "$probe" ]]
 import {pathToFileURL} from 'node:url';
 import {strict as assert} from 'node:assert';
-const {loadExtensions} = await import(pathToFileURL(process.argv[2]).href);
-const {extensions,errors} = await loadExtensions([process.argv[3]], process.cwd());
+const {loadExtensions} = await import(pathToFileURL(process.argv[1]).href);
+const {extensions,errors} = await loadExtensions([process.argv[2]], process.cwd());
 assert.deepEqual(errors, []);
 assert.equal(extensions.length, 1);
 const e = extensions[0];
@@ -85,6 +101,7 @@ if (active) {
 }
 console.log(JSON.stringify({renderers,tools:keys(e.tools),commands:keys(e.commands),handlers:keys(e.handlers)}));
 JS
+  "${clean[@]}" "$@" node --input-type=module -e "$probe" "$pi_dist/core/extensions/loader.js" "$installed" > "$scratch/$stage.registrations"
 }
 registrations unset env
 registrations off env PI_MUSE_TETHER_NATIVE_SEARCH=0

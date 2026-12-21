@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.2.13
+
+- Keep turns running when Muse 1.5.x cuts a large tool result. Pi reports which tool was cut and how much Muse showed and omitted, and keeps the full result in the session journal.
+- Make the installed-package smoke test work from a fresh npm cache.
+
 ## 0.2.12
 
 - Keep the npm description, README tagline and release card in sync with how the connector handles Pi’s prompt, tools and history. Update the shared core dependency to 0.1.4.

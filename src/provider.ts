@@ -5,7 +5,7 @@ import {
 } from "@earendil-works/pi-ai";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { museEffort, thinkingFrame } from "./thinking-config.js";
-import { assertToolResultVerifiable, toolResultReceipt, readStoredToolOutput, UnverifiedTruncatedView } from "./tool-result-receipt.js";
+import { assertToolResultVerifiable, toolResultReceipt, readStoredToolOutput, ToolResultProjectionMismatch, UnverifiedTruncatedView } from "./tool-result-receipt.js";
 import { museCurrentInput, museReplayInput } from "./image-input.js";
 import { PI_SUMMARY_SYSTEM, planMuseTurns, summaryReplay } from "./turn-plan.js";
 import type { PlanEpisode } from "./request-ledger.js";
@@ -566,8 +566,10 @@ function emitFrame(b: Binding, event: any) {
       let truncatedView: import("./tool-result-receipt.js").TruncatedView | undefined;
       let receipt: BridgeResult, unverifiedView: UnverifiedTruncatedView | undefined;
       try {
-        receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; });
+        receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; }, b.host?.clientBuild);
       } catch (error) {
+        if (error instanceof ToolResultProjectionMismatch)
+          b.host?.ledger?.record("tool_result_projection_mismatch", error.diagnostic);
         if (!(error instanceof UnverifiedTruncatedView) || strictMuse()) throw error;
         // This receipt proves neither the visible content nor the missing range.
         // Check the local MCP handoff identity only, and keep Pi's original result.
@@ -575,10 +577,13 @@ function emitFrame(b: Binding, event: any) {
         receipt = r;
       }
       const modelTruncated = truncatedView?.modelOutputTruncation;
+      const unverifiedBuild = modelTruncated?.buildQualification === "unverified";
       if (modelTruncated && strictMuse())
         throw new Error("PI_MUSE_TETHER_STRICT=1 refuses Muse model-output truncation");
+      const unverifiedBuildReason = unverifiedBuild ? `Muse no-save envelope not qualified on build ${modelTruncated.clientBuild}` : undefined;
       if (!b.bridge?.verifyContent(pending.invocation, receipt, unverifiedView
         ? {kind:"unknown", reason:unverifiedView.message}
+        : unverifiedBuildReason ? {kind:"unknown", reason:unverifiedBuildReason}
         : modelTruncated ? {kind:"declared-lossy", reason:"Muse no-save model-output truncation"} : undefined))
         throw new Error("Muse tool result mismatch");
       const spec=b.batchSpec?.find(c=>c.callId===item.callId);
@@ -586,14 +591,16 @@ function emitFrame(b: Binding, event: any) {
         source:{tool:pending.invocation.name, piJournalEntryId:spec?.journal?.entryId},
         outputRefAvailability:item.outputRef?.availability ?? "absent", exactModelConsumption:false};
       if (truncatedView) b.host?.ledger?.record("tool_result_truncated_view", {
-        ...receiptSource, view:truncatedView, evidence:"declared-lossy-view",
+        ...receiptSource, view:truncatedView, evidence:unverifiedBuild ? "unverified-client-build" : "declared-lossy-view",
       });
       if (unverifiedView) b.host?.ledger?.record("tool_result_unverified_view", {
         ...receiptSource, reason:unverifiedView.message, evidence:"unknown",
       });
       if (modelTruncated || unverifiedView) {
+        const shownBytes = modelTruncated && truncatedView
+          ? truncatedView.visibleBytes - modelTruncated.bannerBytes - (modelTruncated.footerBytes ?? 0) : undefined;
         const message = modelTruncated
-          ? "[pi-muse-tether] Muse dropped part of a tool result before displaying it; Pi retained the original."
+          ? `[pi-muse-tether] Muse showed ${shownBytes} bytes for ${pending.invocation.name}; ${truncatedView!.omittedByteLen} source bytes were omitted from the view. Pi retained the original. Page or filter to see more.${unverifiedBuildReason ? ` ${unverifiedBuildReason}.` : ""}`
           : "[pi-muse-tether] Muse's truncated tool result differs from Pi's original; what the model received is unverified.";
         if (sessionManager === b.manager && toolResultNotice) toolResultNotice(message);
         else console.warn(message);

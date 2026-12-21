@@ -110,7 +110,7 @@ This independent project isn’t affiliated with Meta or Muse. It uses the offic
 
 ## Versions
 
-**0.2.12** updates the description to match how the connector handles Pi’s prompt, tools and history. [Changelog](https://github.com/kyraneth/pi-muse-tether/blob/main/CHANGELOG.md) · [Releases](https://github.com/kyraneth/pi-muse-tether/releases)
+**0.2.13** keeps turns running when Muse cuts a large tool result and retains the original result in Pi’s session journal. [Changelog](https://github.com/kyraneth/pi-muse-tether/blob/main/CHANGELOG.md) · [Releases](https://github.com/kyraneth/pi-muse-tether/releases)
 
 Part of the Pi tether family:
 

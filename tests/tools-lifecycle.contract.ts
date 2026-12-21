@@ -8,6 +8,7 @@ import {join} from "node:path";
 import {createInterface} from "node:readline";
 import {readFileSync} from "node:fs";
 import {header, projection, visible, omittedOffset} from "./fixtures/no-save-tool-output.js";
+import {closedCut,closedFooter,closedNoSave} from "./fixtures/closed-no-save-output.js";
 export function toolsLifecycleContract(fixtures: { vendorRetry: URL; errors: URL; multipartText: URL; multipartImage: URL; redactedRead: URL; redactionOffsets: (text:string)=>number[] }) {
 const vendorRetry=JSON.parse(readFileSync(fixtures.vendorRetry,"utf8"));
 const realErrors=JSON.parse(readFileSync(fixtures.errors,"utf8"));
@@ -26,7 +27,7 @@ class Frames {
  end(){const v={done:true};const w=this.waiters.shift();w?w(v):this.values.push(v);}
  [Symbol.asyncIterator](){return {next:()=>Promise.resolve(this.values.shift()??new Promise(r=>this.waiters.push(r)))};}
 }
-async function fixture(mode="parallel") {
+async function fixture(mode="parallel", clientBuild?:string) {
  const {MuseHost}=await import("../src/host.js");
  const {createMuseProvider}=await import("../src/provider.js");
  const started=deferred(),textSeen=deferred(),firstCall=deferred(),release=deferred(),approval=deferred(),closed=deferred(),receipts=deferred(),held=deferred(),decided=deferred();
@@ -139,7 +140,7 @@ async function fixture(mode="parallel") {
    }
   },close(){frames.end();}});
   const original=options.onEvent;
-  host=new MuseHost(connection,{sessionDurability:"ephemeral",grantedCapabilities:["sessionMcp","rawLog"]} as any,{...options,onEvent:(e:any)=>{state.events.push(e.kind);original(e);if(e.kind==="terminal")state.terminalSeen?.resolve();if(e.kind==="fenced" || e.kind==="frame"&&["turn/retryScheduled","turn/modelRetryScheduled"].includes(e.frame.method))state.retrySeen?.resolve();if(e.kind==="frame"&&e.frame.method==="item/delta")textSeen.resolve();}},async()=>{
+  host=new MuseHost(connection,{sessionDurability:"ephemeral",grantedCapabilities:["sessionMcp","rawLog"]} as any,{...options,clientBuild,onEvent:(e:any)=>{state.events.push(e.kind);original(e);if(e.kind==="terminal")state.terminalSeen?.resolve();if(e.kind==="fenced" || e.kind==="frame"&&["turn/retryScheduled","turn/modelRetryScheduled"].includes(e.frame.method))state.retrySeen?.resolve();if(e.kind==="frame"&&e.frame.method==="item/delta")textSeen.resolve();}},async()=>{
    for(const c of state.children){const exit=new Promise(r=>c.once("exit",r));c.stdin.end();if(c.exitCode===null)await exit;}
    await connection.close();closed.resolve();
   });
@@ -152,7 +153,11 @@ async function fixture(mode="parallel") {
  // only when an MCP invocation crossed the socket. This is no timing heuristic.
  const core=await import("pi-tether-core/mcp/bridge");
  const realBridge=core.createMcpBridge;
- vi.spyOn(core,"createMcpBridge").mockImplementation(options=>realBridge({...options,onInvocation(inv){state.events.push(`invoke-${(inv.metadata as any)?.callId}`);firstCall.resolve();options.onInvocation(inv);}}));
+ vi.spyOn(core,"createMcpBridge").mockImplementation(options=>{
+  const bridge=realBridge({...options,onInvocation(inv){state.events.push(`invoke-${(inv.metadata as any)?.callId}`);firstCall.resolve();options.onInvocation(inv);}});
+  state.bridgeReceipts=bridge.receipts;
+  return bridge;
+ });
  provider.setSessionManager({getSessionId:()=>`tool-lifecycle-${mode}`,getSessionFile:()=>"fixture.jsonl",getBranch:()=>state.entries});
  state.provider=provider;state.context=(messages:any[])=>({messages,tools});
  state.result=(call:any)=>({role:"toolResult",toolCallId:call.id,toolName:call.name,content:[{type:"text",text:`Pi-${call.arguments.key}`}],isError:false,timestamp:2});
@@ -324,7 +329,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
  it.each([false,true].flatMap(strict=>["none","banner","body"].map(mutation=>({strict,mutation}))))("no-save tool lifecycle: strict=$strict, mutation=$mutation",async({strict,mutation})=>{
   vi.stubEnv("PI_MUSE_TETHER_STRICT", strict ? "1" : "0");
   const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
-  const f=await fixture("tool");
+  const f=await fixture("tool","1.5.0-R11039.1");
   const visibleOutput=mutation==="banner" ? visible.replace("was not saved","was saved")
     : mutation==="body" ? header+"!"+visible.slice(header.length+1) : visible;
   f.mutateReceipt=(item:any)=>({...item,truncated:true,visibleOutput});
@@ -345,12 +350,59 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   } else if(mutation==="none") {
    expect(view).toMatchObject({exactModelConsumption:false,view:{omittedOffsetBytes:omittedOffset,modelOutputTruncation:{bannerBytes:Buffer.byteLength(header)}}});
    expect(unknown).toBeUndefined();
-   expect(warn).toHaveBeenCalledWith(expect.stringContaining("Muse dropped part of a tool result"));
+   expect(warn).toHaveBeenCalledWith(expect.stringContaining("bytes for lookup"));
   } else {
    expect(view).toBeUndefined();
    expect(unknown).toMatchObject({callId:"a",itemId:"a",source:{tool:"lookup",piJournalEntryId:expect.any(String)},exactModelConsumption:false,evidence:"unknown",reason:expect.stringContaining("complete lines differ")});
    expect(warn).toHaveBeenCalledWith(expect.stringContaining("what the model received is unverified"));
   }
+ });
+ it.each([
+  {label:"qualified", mode:"continue"},
+  {label:"strict", mode:"strict"},
+  {label:"corrupt prefix", mode:"corrupt"},
+  {label:"bad footer with redaction marker", mode:"redaction"},
+  {label:"future build exact grammar", mode:"continue", future:true},
+  {label:"future build changed grammar", mode:"corrupt", future:true},
+ ])("closed no-save envelope lifecycle: $label",async ({mode,future})=>{
+  vi.stubEnv("PI_MUSE_TETHER_STRICT",mode==="strict"?"1":"0");
+  const warn=vi.spyOn(console,"warn").mockImplementation(()=>{});
+  const clientBuild=future?"1.5.2-R12000.1":"1.5.1-R11278.1";
+  const f=await fixture("tool",clientBuild), sample=closedNoSave[1];
+  const visibleOutput=mode==="redaction" ? sample.visible.slice(0,-closedFooter.length).replace("orchard","[REDACTED]")
+    : mode==="corrupt" ? (future ? sample.visible.replace("was not saved","was saved") : sample.visible.replace("sample-0000","sample-0001")) : sample.visible;
+  f.mutateReceipt=(item:any)=>({...item,visibleOutput});
+  const content=[{type:"text",text:sample.text}];
+  const agent=await native(f,async()=>({content,details:{}}));await agent.prompt(user as any);
+  const last=agent.state.messages.at(-1) as any;
+  expect(last.stopReason).toBe(mode==="continue"?"stop":"error");
+  expect(f.mcpResults[0].content).toEqual(content);
+  expect(f.manager.getBranch().find((e:any)=>e.message?.role==="toolResult").message.content).toEqual(content);
+  const views=f.ledgerRecords.filter((row:any)=>row.type==="tool_result_truncated_view");
+  const failures=f.ledgerRecords.filter((row:any)=>row.type==="tool_result_projection_mismatch");
+  expect(f.ledgerRecords.filter((row:any)=>row.type==="tool_result_unverified_view")).toEqual([]);
+  if(mode==="continue") {
+   expect(views).toEqual([expect.objectContaining({exactModelConsumption:false,evidence:future ? "unverified-client-build" : "declared-lossy-view",
+    view:expect.objectContaining({omittedOffsetBytes:closedCut,modelOutputTruncation:{bannerBytes:202,footerBytes:20,clientBuild,
+     buildQualification:future ? "unverified" : "qualified"}})})]);
+   expect(warn).toHaveBeenCalledWith(expect.stringContaining("Muse showed 32542 bytes for lookup; 8418 source bytes were omitted"));
+   if(future) {
+    expect(f.bridgeReceipts()).toEqual([expect.objectContaining({evidence:{kind:"unknown",
+     reason:`Muse no-save envelope not qualified on build ${clientBuild}`}})]);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining(`not qualified on build ${clientBuild}`));
+   }
+  } else {
+   expect(views).toEqual([]);
+   expect(warn).not.toHaveBeenCalled();
+  }
+  if(mode==="corrupt" || mode==="redaction") {
+   const describe=(text:string)=>({bytes:Buffer.byteLength(text),sha256:createHash("sha256").update(text).digest("hex")});
+   expect(last.errorMessage).toContain("at projection byte 0, receipt byte 0");
+   if(mode==="redaction") expect(last.errorMessage).toContain("invalid vendor redaction");
+   if(future) expect(last.errorMessage).toContain(`no-save envelope not verified for Muse client build ${clientBuild}`);
+   expect(failures).toEqual([{type:"tool_result_projection_mismatch",projection:describe(sample.text),receipt:describe(visibleOutput),
+    projectionOffsetBytes:0,receiptOffsetBytes:0,truncated:null,outputRefAvailability:"absent",status:"completed",hasTruncatedOutputHeader:true,clientBuild}]);
+  } else expect(failures).toEqual([]);
  });
  it("awaits stored output verification before a terminal frame and accepts exact large text",async()=>{
   // 51199 bytes is a measured read result, not a limit.

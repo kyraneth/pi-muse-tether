@@ -361,6 +361,8 @@ export class MuseHost {
   }
   /** SDK Connection.command's documented nothing-admitted overload classes. */
   get retrySafe(): boolean { return this.#retrySafe; }
+  /** Client build bound to this transport and reported in client_route. */
+  get clientBuild(): string { return this.#options.clientBuild ?? "unknown build"; }
   /** Qualified client/SDK versions admitted for this host, if tracked. */
   get versions(): { client: string; sdk: string } | undefined { return this.#options.versions; }
   #refusal(error:unknown) {
@@ -1060,7 +1062,7 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
     host = new MuseHost(spawned.connection, spawned.initializeResult, {...options,verifyLogin,versions}, async () => {
       try { await spawned.close(); } finally { await cleanup(); }
     });
-    host.ledger.record("client_route",{build:options.clientBuild,...versions,
+    host.ledger.record("client_route",{build:host.clientBuild,...versions,
       versionPolicy:isNewerThanTestedCli(versions.client) ? "continuing, not yet qualified" : "within tested version range",
       promptMode:options.promptMode, toolMode:host.batches ? "parallel" : "sequential"});
     if (batchReason) host.degradeBatches(batchReason);

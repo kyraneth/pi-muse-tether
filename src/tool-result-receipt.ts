@@ -95,20 +95,46 @@ function matchesMuseImagePlaceholder(line: string, image: UnverifiableImage, siz
   // The normalized MIME and size are descriptive, not evidence of source bytes.
   return sourceDimensions ? sourceDimensions === source && dimensions !== source : dimensions === source;
 }
-/** visibleBytes includes any displayed ellipsis; candidate offsets address the original projection. */
-export type TruncatedView = { visibleBytes: number; projectionBytes: number; omittedOffsetBytes: number; omittedByteLen: number; sha256: string; ellipsisIdentity: "not-present" | "generated" | "ambiguous"; candidateOmittedOffsetsBytes: number[]; sources: {partIndex:number;partOffsetBytes:number;byteLen:number}[]; modelOutputTruncation?: {bannerBytes:number} };
-/** Only a well-formed, successful text-only partial receipt can take this path. */
+/** visibleBytes includes the whole receipt, including any wrapper or ellipsis; candidate offsets address the original projection. */
+export type TruncatedView = { visibleBytes: number; projectionBytes: number; omittedOffsetBytes: number; omittedByteLen: number; sha256: string; ellipsisIdentity: "not-present" | "generated" | "ambiguous"; candidateOmittedOffsetsBytes: number[]; sources: {partIndex:number;partOffsetBytes:number;byteLen:number}[]; modelOutputTruncation?: {bannerBytes:number;footerBytes?:number;clientBuild:string;buildQualification:"qualified"|"unverified"} };
+/** Only a well-formed, successful text-only partial MSP view can take this path. */
 export class UnverifiedTruncatedView extends Error {}
-// Official no-save MCP formatter, captured before the independent MSP view cap.
-// The rounded sizes are vendor prose, not byte offsets or limits.
-const noSaveBanner = /^<truncated-output>\nOutput too large \(\d+\.\d+(?:KB|MB|GB)\)\. It was not saved, so only the first \d+\.\d+KB are shown; the rest was dropped\. If the tool can page or filter its results, call it again for the part you need\.\n\n/;
+
+type ProjectionOffsets = { projectionOffsetBytes:number; receiptOffsetBytes:number };
+/** Carries only content-free facts for the ledger, never raw text or refs. */
+export class ToolResultProjectionMismatch extends Error {
+  constructor(readonly diagnostic: ProjectionOffsets & {
+    projection: {bytes:number;sha256:string}; receipt: {bytes:number;sha256:string};
+    truncated:boolean|null; outputRefAvailability:string; status:"completed"|"failed";
+    hasTruncatedOutputHeader:boolean; clientBuild:string;
+  }, message?:string, unqualifiedEnvelope = false) {
+    super((message ?? `Muse tool result text projection mismatch (image placeholder differs or text changed) at projection byte ${diagnostic.projectionOffsetBytes}, receipt byte ${diagnostic.receiptOffsetBytes}`) +
+      (unqualifiedEnvelope ? `; no-save envelope not verified for Muse client build ${diagnostic.clientBuild}` : ""));
+  }
+}
+
+// Official no-save MCP formatter, before the independent MSP view cap. On
+// 1.5.0 a full envelope can fit in MSP and the numbers can be whole (40KB).
+const noSaveStart = "<truncated-output>\n";
+const noSaveBanner = /^<truncated-output>\nOutput too large \((\d+(?:\.\d+)?)(KB|MB|GB)\)\. It was not saved, so only the first (\d+(?:\.\d+)?)KB are shown; the rest was dropped\. If the tool can page or filter its results, call it again for the part you need\.\n\n/;
+const noSaveFooter = "\n</truncated-output>";
+// Exact builds qualified for this formatter only; see DETAILS.md's live proofs.
+const qualifiedNoSaveBuilds = new Set(["1.5.0-R11039.1", "1.5.1-R11278.1"]);
+const vendorSizeUnits: Record<string,number> = {KB:1024, MB:1024**2, GB:1024**3};
+function vendorSizeLabel(bytes:number, unit:string): string | undefined {
+  const scale = vendorSizeUnits[unit];
+  const rounded = Number((bytes / scale).toFixed(1));
+  // The capture uses positive labels (40KB / 31.8KB), not rounded zero
+  // in a larger unit. Corroborate only exact spellings, with no tolerance.
+  return rounded > 0 && (unit === "KB" || bytes >= scale) ? String(rounded) : undefined;
+}
 /** MSP 1.4.14 live capture: 65,536 view bytes ended with U+2026, after an
  * exact 65,533-byte original prefix. These observed lengths are not limits. */
-function viewPrefixes(visible: string, full: string): string[] {
-  const candidates = [visible, ...(visible.endsWith("…") ? [visible.slice(0,-1)] : [])];
+function viewPrefixes(visible: string, full: string, allowViewEllipsis = true): string[] {
+  const candidates = [visible, ...(allowViewEllipsis && visible.endsWith("…") ? [visible.slice(0,-1)] : [])];
   return candidates.filter(prefix => !(prefix.length && /[\uD800-\uDBFF]/.test(prefix.at(-1)!)) && full.startsWith(prefix));
 }
-export function toolResultReceipt(item: any, sent: BridgeResult, stored?: string, onRedactions?: (spans: VendorRedaction[]) => void, onImages?: (images: UnverifiableImage[]) => void, onTruncatedView?: (view: TruncatedView) => void): BridgeResult {
+export function toolResultReceipt(item: any, sent: BridgeResult, stored?: string, onRedactions?: (spans: VendorRedaction[]) => void, onImages?: (images: UnverifiableImage[]) => void, onTruncatedView?: (view: TruncatedView) => void, clientBuild = "unknown build"): BridgeResult {
   const dimensions = new Map<number, ImageDimensions>();
   const images = imageDeclarations(sent, sent.isError === true ? undefined : dimensions);
   if (images.length && !onImages) throw new Error("Muse image receipt requires declared-unverifiable reporting");
@@ -175,34 +201,62 @@ export function toolResultReceipt(item: any, sent: BridgeResult, stored?: string
   const locateSources=(redactions:VendorRedaction[])=>{
     for(const span of redactions) span.sources=textSources.filter(s=>s.start<span.piOffsetBytes+span.piByteLen && s.end>span.piOffsetBytes).map(s=>({partIndex:s.partIndex,partOffsetBytes:Math.max(s.start,span.piOffsetBytes)-s.start,byteLen:Math.min(s.end,span.piOffsetBytes+span.piByteLen)-Math.max(s.start,span.piOffsetBytes)}));
   };
-  if (partial) {
-    if (!actual.isWellFormed()) throw new Error("Muse truncated view contains invalid Unicode");
-    const banner = /^<truncated-output>\n/.test(expected) ? undefined : noSaveBanner.exec(actual)?.[0];
-    // Do not reinterpret a source-authored header as vendor-generated.
-    const bannerBytes = banner ? Buffer.byteLength(banner) : 0;
-    if (banner) actual = actual.slice(banner.length);
-    // Once the known envelope is removed, the codec preserves line boundaries. Reconcile
-    // complete lines normally and the final line with the same v4 positional
-    // alignment in prefix mode, retaining every viable original cut.
-    const visibleEnd=actual.lastIndexOf("\n")+1;
+  const buildQualification = qualifiedNoSaveBuilds.has(clientBuild) ? "qualified" : "unverified";
+  const possibleVendorEnvelope = !expected.startsWith(noSaveStart) && actual.startsWith(noSaveStart);
+  const unqualifiedEnvelope = buildQualification === "unverified" && possibleVendorEnvelope;
+  const mismatch = (message?:string, offsets?:ProjectionOffsets) => {
+    const pi = Buffer.from(expected, "utf8"), muse = Buffer.from(actual, "utf8");
+    if (!offsets) {
+      let at = 0;
+      while (at < pi.length && at < muse.length && pi[at] === muse[at]) at++;
+      offsets = {projectionOffsetBytes:at,receiptOffsetBytes:at};
+    }
+    const describe = (b:Buffer) => ({bytes:b.length,sha256:createHash("sha256").update(b).digest("hex")});
+    const availability = item.outputRef?.availability;
+    return new ToolResultProjectionMismatch({projection:describe(pi),receipt:describe(muse),...offsets,
+      truncated:item.truncated ?? null, outputRefAvailability:item.outputRef === undefined ? "absent" :
+        ["available","missing","unsupported","accessFailed"].includes(availability) ? availability : "unknown",
+      status:sent.isError === true ? "failed" : "completed", clientBuild,
+      hasTruncatedOutputHeader:item.visibleOutput.startsWith(noSaveStart)},message,unqualifiedEnvelope);
+  };
+  // Never reinterpret a source-authored header. A complete model-output
+  // envelope does not set the MSP view flag, and requires the exact footer.
+  const canHaveClosedEnvelope = stored === undefined && item.outputRef === undefined &&
+    sent.isError !== true && !images.length && onTruncatedView && actual.endsWith(noSaveFooter);
+  const banner = (partial || canHaveClosedEnvelope) && possibleVendorEnvelope ? noSaveBanner.exec(actual) : null;
+  const closedEnvelope = !partial && banner !== null;
+  if (partial && unqualifiedEnvelope && !banner) throw mismatch();
+  if (partial || closedEnvelope) {
+    const bannerBytes = banner ? Buffer.byteLength(banner[0]) : 0;
+    const footer = closedEnvelope ? noSaveFooter : "";
+    const body = actual.slice(banner?.[0].length ?? 0, actual.length - footer.length);
+    if (!body.isWellFormed()) {
+      if (closedEnvelope || unqualifiedEnvelope) throw mismatch();
+      throw new Error("Muse truncated view contains invalid Unicode");
+    }
+    // Corruption of a complete or unqualified envelope still fences in non-strict mode.
+    const invalidPrefix = (reason:string) => closedEnvelope || unqualifiedEnvelope ? mismatch() : new UnverifiedTruncatedView(reason);
+    // Once the known envelope is removed, reconcile complete lines and the final
+    // line with the same positional alignment, retaining every viable original cut.
+    const visibleEnd=body.lastIndexOf("\n")+1;
     let originalEnd=0;
-    for(let at=0;at<visibleEnd;at++) if(actual[at]==="\n") {
+    for(let at=0;at<visibleEnd;at++) if(body[at]==="\n") {
       const next=expected.indexOf("\n",originalEnd);
-      if(next<0) throw new UnverifiedTruncatedView("Muse truncated view has more lines than native projection");
+      if(next<0) throw invalidPrefix("Muse truncated view has more lines than native projection");
       originalEnd=next+1;
     }
-    const completeExpected=expected.slice(0,originalEnd),completeVisible=actual.slice(0,visibleEnd);
+    const completeExpected=expected.slice(0,originalEnd),completeVisible=body.slice(0,visibleEnd);
     const projected:BridgeResult={content:[{type:"text",text:completeExpected}],isError:false};
     let redactions:VendorRedaction[]=[];
-    const observed=reconcileVendorRedactions(projected,{content:[{type:"text",text:completeVisible}],isError:false},spans=>{redactions=spans;},undefined,UnverifiedTruncatedView);
+    const observed=reconcileVendorRedactions(projected,{content:[{type:"text",text:completeVisible}],isError:false},spans=>{redactions=spans;},undefined,invalidPrefix);
     if ((observed.content[0] as {text:string}).text!==completeExpected)
-      throw new UnverifiedTruncatedView("Muse truncated view complete lines differ from native projection");
+      throw invalidPrefix("Muse truncated view complete lines differ from native projection");
     for(const span of redactions) span.museOffsetBytes+=bannerBytes;
-    const finalVisible=actual.slice(visibleEnd),finalExpected=expected.slice(originalEnd).split("\n",1)[0];
+    const finalVisible=body.slice(visibleEnd),finalExpected=expected.slice(originalEnd).split("\n",1)[0];
     let finalSpans:VendorRedaction[]=[],prefix:PrefixAlignment|undefined;
     reconcileVendorRedactions({content:[{type:"text",text:finalExpected}],isError:false},
-      {content:[{type:"text",text:finalVisible}],isError:false},spans=>{finalSpans=spans;},alignment=>{prefix=alignment;},UnverifiedTruncatedView);
-    if(!prefix) throw new UnverifiedTruncatedView("Muse truncated view differs from native projection prefix");
+      {content:[{type:"text",text:finalVisible}],isError:false},spans=>{finalSpans=spans;},alignment=>{prefix=alignment;},invalidPrefix,partial);
+    if(!prefix) throw invalidPrefix("Muse truncated view differs from native projection prefix");
     const baseBytes=Buffer.byteLength(completeExpected),viewBaseBytes=bannerBytes+Buffer.byteLength(completeVisible);
     for(const span of finalSpans) {
       span.piOffsetBytes+=baseBytes;span.museOffsetBytes+=viewBaseBytes;
@@ -213,8 +267,14 @@ export function toolResultReceipt(item: any, sent: BridgeResult, stored?: string
     if(redactions.length && !onRedactions) throw new Error("Muse truncated view requires declared-redaction reporting");
     const candidateOmittedOffsetsBytes=prefix.cuts.map(cut=>baseBytes+Buffer.byteLength(finalExpected.slice(0,cut))).sort((a,b)=>a-b);
     const omittedOffsetBytes=candidateOmittedOffsetsBytes[0], projectionBytes=Buffer.byteLength(expected);
-    if (bannerBytes && (!candidateOmittedOffsetsBytes[0] || candidateOmittedOffsetsBytes.at(-1) === projectionBytes))
-      throw new UnverifiedTruncatedView("Muse model-output truncation banner lacks a verified proper prefix");
+    if (bannerBytes && (!omittedOffsetBytes || candidateOmittedOffsetsBytes.at(-1) === projectionBytes))
+      throw invalidPrefix("Muse model-output truncation banner lacks a verified proper prefix");
+    // The rounded labels only corroborate the complete envelope. Derive every
+    // offset from the verified text, never from a size label or an assumed cap.
+    if (closedEnvelope && (banner[1] !== vendorSizeLabel(projectionBytes,banner[2]) ||
+        banner[3] !== vendorSizeLabel(Buffer.byteLength(body),"KB") &&
+        !candidateOmittedOffsetsBytes.some(cut=>banner[3] === vendorSizeLabel(cut,"KB"))))
+      throw mismatch();
     const ellipsisIdentity=prefix.ellipsisIdentity;
     const omitted = Buffer.from(expected, "utf8").subarray(omittedOffsetBytes);
     locateSources(redactions);
@@ -222,23 +282,20 @@ export function toolResultReceipt(item: any, sent: BridgeResult, stored?: string
     if(redactions.length) onRedactions!(redactions);
     onTruncatedView!({visibleBytes:Buffer.byteLength(item.visibleOutput),projectionBytes,omittedOffsetBytes,
       omittedByteLen:omitted.length,sha256:createHash("sha256").update(omitted).digest("hex"),ellipsisIdentity,candidateOmittedOffsetsBytes,
-      ...(bannerBytes ? {modelOutputTruncation:{bannerBytes}} : {}),
+      ...(bannerBytes ? {modelOutputTruncation:{bannerBytes,clientBuild,buildQualification,...(closedEnvelope ? {footerBytes:Buffer.byteLength(footer)} : {})}} : {}),
       sources:textSources.filter(s=>s.end>omittedOffsetBytes).map(s=>({partIndex:s.partIndex,
         partOffsetBytes:Math.max(s.start,omittedOffsetBytes)-s.start,byteLen:s.end-Math.max(s.start,omittedOffsetBytes)}))});
     return sent;
   }
   const projected: BridgeResult = { content: [{ type: "text", text: expected }], isError: sent.isError === true };
   let redactions: VendorRedaction[] = [];
-  const observed = reconcileVendorRedactions(projected, { content: [{ type: "text", text: actual }], isError: sent.isError === true }, spans => { redactions = spans; });
-  if ((observed.content[0] as { text: string }).text !== expected) {
-    let at=0;
-    while(at<expected.length && at<actual.length && expected[at]===actual[at])at++;
-    throw new Error(`Muse tool result text projection mismatch (image placeholder differs or text changed) at projection byte ${Buffer.byteLength(expected.slice(0,at))}, receipt byte ${Buffer.byteLength(actual.slice(0,at))}`);
-  }
+  const observed = reconcileVendorRedactions(projected, { content: [{ type: "text", text: actual }], isError: sent.isError === true }, spans => { redactions = spans; }, undefined, mismatch);
+  if ((observed.content[0] as { text: string }).text !== expected) throw mismatch();
   for (const span of redactions) {
     if (protectedImages.some(range => span.piOffsetBytes < Buffer.byteLength(expected.slice(0, range.end)) &&
       span.piOffsetBytes + span.piByteLen > Buffer.byteLength(expected.slice(0, range.start))))
-      throw new Error("Muse image placeholder differs: redaction cannot hide image metadata");
+      throw mismatch("Muse image placeholder differs: redaction cannot hide image metadata",
+        {projectionOffsetBytes:span.piOffsetBytes,receiptOffsetBytes:span.museOffsetBytes});
   }
   locateSources(redactions);
   if (redactions.length) onRedactions?.(redactions);
@@ -261,17 +318,21 @@ export type VendorRedaction = {
 };
 const marker = "[REDACTED]";
 type PrefixAlignment={cuts:number[];ellipsisIdentity:TruncatedView["ellipsisIdentity"]};
-function reconcileVendorRedactions(sent: BridgeResult, observed: BridgeResult, report?: (spans: VendorRedaction[]) => void, onPrefix?: (alignment:PrefixAlignment)=>void, Mismatch: new (message: string) => Error = Error): BridgeResult {
+function reconcileVendorRedactions(sent: BridgeResult, observed: BridgeResult, report?: (spans: VendorRedaction[]) => void, onPrefix?: (alignment:PrefixAlignment)=>void, mismatch: (message:string, offsets?:ProjectionOffsets)=>Error = message => new Error(message), allowViewEllipsis = true): BridgeResult {
   const pi = (sent.content[0] as {text:string}).text;
   const muse = (observed.content[0] as {text:string}).text;
   if(onPrefix && !muse.includes(marker)) {
-    const prefixes=viewPrefixes(muse,pi);
-    if(!prefixes.length) throw new Mismatch("Muse truncated view differs from native projection prefix");
-    onPrefix({cuts:prefixes.map(p=>p.length),ellipsisIdentity:muse.endsWith("…") ? prefixes.length===2 ? "ambiguous" : "generated" : "not-present"});
+    const prefixes=viewPrefixes(muse,pi,allowViewEllipsis);
+    if(!prefixes.length) throw mismatch("Muse truncated view differs from native projection prefix");
+    onPrefix({cuts:prefixes.map(p=>p.length),ellipsisIdentity:allowViewEllipsis && muse.endsWith("…") ? prefixes.length===2 ? "ambiguous" : "generated" : "not-present"});
     return sent;
   }
   if (!onPrefix && (pi === muse || !muse.includes(marker))) return observed;
-  const invalid = (piAt: number, museAt: number) => new Mismatch(`Muse tool result mismatch: invalid vendor redaction at projection byte ${Buffer.byteLength(pi.slice(0, piAt))}, receipt byte ${Buffer.byteLength(muse.slice(0, museAt))}`);
+  const invalid = (piAt: number, museAt: number) => {
+    const projectionOffsetBytes = Buffer.byteLength(pi.slice(0, piAt)), receiptOffsetBytes = Buffer.byteLength(muse.slice(0, museAt));
+    return mismatch(`Muse tool result mismatch: invalid vendor redaction at projection byte ${projectionOffsetBytes}, receipt byte ${receiptOffsetBytes}`,
+      {projectionOffsetBytes,receiptOffsetBytes});
+  };
   const spans: VendorRedaction[] = [];
   function record(start: number, end: number, visible: number, reason: VendorRedaction["reason"], alignment: VendorRedaction["alignment"], candidates?: {starts:number[];ends:number[]}) {
     spans.push({piOffsetBytes:Buffer.byteLength(pi.slice(0,start)),museOffsetBytes:Buffer.byteLength(muse.slice(0,visible)),
@@ -326,7 +387,7 @@ function reconcileVendorRedactions(sent: BridgeResult, observed: BridgeResult, r
     // the evidence is ambiguous, never silently claimed exact or made fatal.
     const layers: Uint8Array[] = [];
     let next = new Uint8Array(n+1); if(onPrefix)next.fill(1);else next[n]=1;
-    const last=pieces[count],shortLast=onPrefix && last.endsWith("…") ? last.slice(0,-1) : undefined;
+    const last=pieces[count],shortLast=onPrefix && allowViewEllipsis && last.endsWith("…") ? last.slice(0,-1) : undefined;
     const shortMatches=shortLast===undefined ? undefined : starts(text,shortLast);
     for(let i=count-1;i>=0;i--) {
       const chunk=pieces[i+1], viable=new Uint8Array(n+1);
