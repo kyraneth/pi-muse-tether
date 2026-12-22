@@ -10,7 +10,7 @@ import { museCurrentInput, museReplayInput } from "./image-input.js";
 import { PI_SUMMARY_SYSTEM, planMuseTurns, summaryReplay } from "./turn-plan.js";
 import type { PlanEpisode } from "./request-ledger.js";
 import { currentUserStart } from "./history.js";
-import { applyMuseUsage, initMuseUsage } from "./usage.js";
+import { applyMuseUsage, initMuseUsage, usageIdentity } from "./usage.js";
 import { isNewerThanTestedCli } from "./cli-version.js";
 import { randomUUID } from "node:crypto";
 import { publishRetryStatus, publishRedactionStatus } from "./retry-status.js";
@@ -113,6 +113,8 @@ let sessionManager: any;
 let searchSurface: NativeSearchSurface | undefined;
 let replayNotice: ((stages: number) => void) | undefined;
 let toolResultNotice: ((message: string) => void) | undefined;
+type Observations = Pick<MuseHostOptions, "onQuotaPush" | "onProviderFact">;
+let observations: Observations | undefined;
 let parking = true;
 let compactionPermit: { manager:any; boundary:string; hash:string; overflow:boolean } | undefined;
 /** Only Pi's committed automatic compaction authorizes a fresh mid-turn import.
@@ -129,11 +131,13 @@ async function committedCompaction(event:any) {
   if (!projected || sessionManager !== manager || manager.getBranch().at(-1)?.id !== boundary.id) return;
   compactionPermit={manager,boundary:boundary.id,hash:historyHash(piContext({messages:convertToLlm(projected)}).messages),overflow:event.reason==="overflow"};
 }
-function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void, onToolResultNotice?: (message: string) => void) {
+function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void,
+    onToolResultNotice?: (message: string) => void, nextObservations?: Observations) {
   sessionManager = manager;
   searchSurface = search;
   replayNotice = onReplay;
   toolResultNotice = onToolResultNotice;
+  observations = nextObservations;
   parking = canPark;
 }
 type Episode = {
@@ -219,7 +223,7 @@ function message(model: any): any {
   const output: any = {
     role: "assistant",
     content: [],
-    api: "pi-muse-tether",
+    api: model.api ?? "pi-muse-tether",
     provider: model.provider,
     model: model.id,
     ...museResponseIdentity(model.id),
@@ -235,13 +239,14 @@ function message(model: any): any {
 }
 function textDelta(e: Episode, item: {index?:number}, delta: string) {
   if (!delta) return;
-  if (item.index === undefined) {
-    item.index=e.output.content.length;
+  let index = item.index;
+  if (index === undefined) {
+    item.index = index = Number(e.output.content.length);
     e.output.content.push({type:"text",text:""});
-    e.stream.push({type:"text_start",contentIndex:item.index,partial:e.output});
+    e.stream.push({type:"text_start",contentIndex:index,partial:e.output});
   }
-  e.output.content[item.index].text += delta;
-  e.stream.push({type:"text_delta",contentIndex:item.index,delta,partial:e.output});
+  e.output.content[index].text += delta;
+  e.stream.push({type:"text_delta",contentIndex:index,delta,partial:e.output});
 }
 function endText(e: Episode, item: {index?:number;closed?:boolean}) {
   if (item.closed) return;
@@ -528,25 +533,26 @@ function emitFrame(b: Binding, event: any) {
     p = frame.params ?? {};
   try { translateVisible(e,frame); } catch(error:any) { fail(b,error.message); return; }
   if (frame.method === "session/tokenUsage") {
-    // Occupancy-only observations (totalTokens without a usage object) are
-    // still transport info; only skip heartbeats carrying nothing at all.
-    if (!p.usage && p.totalTokens === undefined && p.promptTokens === undefined && p.cumulative === undefined) return;
-    const usageId = p.sourceRange?.last?.id ?? p.viewCursor;
-    if (typeof usageId !== "string") {
-      fail(b, "Muse usage has no unique native identity");
-      return;
-    }
-    if (b.usageIds.has(usageId)) return;
-    b.usageIds.add(usageId);
+    const usageId = usageIdentity(p);
+    // An identified request is a step even when it reports no counters.
+    // Unidentified notifications still need evidence to be worth retaining.
+    if (!usageId && !p.usage && p.totalTokens === undefined && p.promptTokens === undefined && p.cumulative === undefined) return;
+    if (usageId && b.usageIds.has(usageId)) return;
+    if (usageId) b.usageIds.add(usageId);
     const versions = b.host?.versions;
     try {
       applyMuseUsage(e.output, p, {
         requestId: usageId,
+        unattributed: !usageId,
         clientVersion: versions?.client ?? null,
         sdkVersion: versions?.sdk ?? null,
         versionVerified: versions ? !isNewerThanTestedCli(versions.client) : null,
       });
-    } catch(error:any) { fail(b,error.message); return; }
+    } catch {
+      // Do not turn malformed telemetry into a transport failure. Ingress
+      // still has its independently projected ledger evidence.
+      b.host?.ledger?.record("usage_projection_failed", { reason: "invalid_field" });
+    }
   }
   const item = p.item;
   if (
@@ -709,8 +715,11 @@ function surface(b: Binding, inv: BridgeInvocation) {
 function deliverResult(b:Binding,spec:NonNullable<Binding["batchSpec"]>[number]) {
   const pending=b.pending.get(spec.callId);
   if(!pending || !spec.journal || pending.result || b.closed)return;
-  pending.result=spec.journal.response;
-  b.bridge!.journalResult({...pending.invocation,journalEntryId:spec.journal.entryId,result:spec.journal.response});
+  const receipt=structuredClone({...pending.invocation,journalEntryId:spec.journal.entryId,result:spec.journal.response});
+  const deliver=b.bridge!.journalResult.bind(b.bridge);
+  b.host?.assertSpendReady?.();
+  deliver(receipt);
+  pending.result=receipt.result;
 }
 function flushTools(b: Binding) {
   const e=b.episode;
@@ -754,6 +763,8 @@ function streamEffective(model: any, input: any, options: any = {}) {
     refused.push({type:"error",reason:"error",error:output});refused.end();return refused;
   }
   const context = piContext(input);
+  const selectedLimits = { contextWindow: model.contextWindow, maxTokens: model.maxTokens, requestedOutput: options.maxTokens,
+    hasImages: Array.isArray(model.input) ? model.input.includes("image") : undefined };
   const requestedMode = selectMode(model);
   const toolFree = context.tools.length === 0;
   if (toolFree && !rawCompletionQualified(model)) {
@@ -849,6 +860,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
       }
       if (b) {
         binding = b;
+        b.host?.setCatalogueGuard?.(options.assertCatalogueReady);
         b.episode = episode;
         if (!b.batch) {
           const delta = context.messages.slice(b.messages.length);
@@ -861,7 +873,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
           b.messages = structuredClone(context.messages);
           b.requestHash=lastUserHash(context.messages,owningManager);
           b.messageHash = historyHash(b.messages);
-          await b.host!.submitInput(text, options.reasoning);
+          await b.host!.submitInput(text, options.reasoning, selectedLimits);
           await episode.hooks.admit("turn/start");
           return;
         }
@@ -885,10 +897,11 @@ function streamEffective(model: any, input: any, options: any = {}) {
           throw new Error("Muse continuation is not the pending Pi result");
         // Validate the complete Pi batch before delivering ANY result. Results
         // always attach to suspended MCP requests, never turn/steer.
+        const journal = b.manager;
         const journaled = pendingBatch.map(pending=>{
         const result=results.find((r:any)=>r.toolCallId===pending.piCallId);
         if(!result || `mcp__pi__${result.toolName}`!==pending.name)throw new Error("Muse continuation is not the pending Pi result");
-        const entry = b.manager
+        const entry = journal
           ?.getBranch?.()
           .filter(
             (x: any) =>
@@ -925,7 +938,9 @@ function streamEffective(model: any, input: any, options: any = {}) {
         // The native suspended MCP request already exists. A response hook may
         // refuse its continuation before any journaled result is delivered.
         await episode.hooks.admit("suspended-mcp-continuation");
+        if (journaled.some(({ pending }) => !pending.nativeTimedOut)) await b.host?.admitToolContinuation?.();
         if(b.closed)return;
+        b.host?.assertSpendReady?.();
         b.steeringPending=steering.length>0;
         const consumed=steering.length?new Promise<void>(resolve=>{b!.receiptsDone=resolve;}):undefined;
         for(const {pending,entry,response} of journaled){
@@ -1000,8 +1015,14 @@ function streamEffective(model: any, input: any, options: any = {}) {
       if (b.closed) return;
       const descriptor = await bridge?.start();
       if (b.closed) return;
+      const capturedObservations = !auxiliary && observations;
+      const currentObservationOwner = () => !candidate.closed && sessionManager === owningManager && observations === capturedObservations;
       const host = await (b.opening=openHost({
         cwd: process.cwd(),
+        ...(capturedObservations ? {
+          onQuotaPush(usage) { if (currentObservationOwner()) capturedObservations.onQuotaPush?.(usage); },
+          onProviderFact(event, fact) { if (currentObservationOwner()) capturedObservations.onProviderFact?.(event, fact); },
+        } : {}),
         piSessionId: auxiliary ? undefined : key,
         ...(toolFree ? {purpose:"raw" as const} : {}),
         ...(search ? {nativeSearch:true} : {}),
@@ -1013,6 +1034,9 @@ function streamEffective(model: any, input: any, options: any = {}) {
         model: model.id === "echo" ? undefined : route?.modelId ?? model.id,
         contributorMode: route?.contributorMode ?? "on",
         pickerModel: model.id,
+        requestedEffort: options.reasoning,
+        selectedLimits,
+        assertCatalogueReady: options.assertCatalogueReady,
         signal: b.abort.signal,
         mcpServers: descriptor ? { pi: { transport: "stdio", ...descriptor } } : {},
         ...(descriptor ? {waitForToolReceipt: () => candidate.verifyingReceipt ? (async()=>{
@@ -1147,6 +1171,7 @@ function streamViaMuse(model:any,input:any,options:any={}) {
           throw new Error("Muse logical payload tools require distinct exact names, descriptions and parameter schemas");
         names.add(tool.name);
       }
+      options.assertCatalogueReady?.();
       for await(const event of streamEffective(model,effective,options))stream.push(event);
       stream.end();
     } catch(error:any) {

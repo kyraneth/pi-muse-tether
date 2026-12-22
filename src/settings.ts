@@ -84,9 +84,12 @@ export async function linkHostLogin(hostRoot:string, realConfigHome:string) {
 }
 /** Official skill inventory (may materialize skills in vendor data).
  * No model request, timeout or buffer-size cap. */
-export async function discoverSkillsOff(binary:string, cwd:string, env:Record<string,string|undefined>, signal?:AbortSignal):Promise<SkillsOff> {
+export async function discoverSkillsOff(binary:string, cwd:string, env:Record<string,string|undefined>, signal?:AbortSignal, check?:()=>void):Promise<SkillsOff> {
+  const args=["skills","list","--json"];
+  const options={cwd,env,stdio:["ignore","pipe","pipe"] as ["ignore","pipe","pipe"]};
   signal?.throwIfAborted();
-  const child=spawn(binary,["skills","list","--json"],{cwd,env,stdio:["ignore","pipe","pipe"]});
+  check?.();
+  const child=spawn(binary,args,options);
   let stdout="";child.stdout.setEncoding("utf8");child.stdout.on("data",part=>stdout+=part);
   // Drain diagnostics without persisting user context or credentials.
   child.stderr.resume();

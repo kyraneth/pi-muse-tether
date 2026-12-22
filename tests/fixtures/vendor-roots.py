@@ -72,7 +72,8 @@ for line in sys.stdin:
             result.update(providerId='meta', profileId='fixture-profile', models=[{
                 'modelId': 'muse-ember-1.1', 'displayLabel': 'Fixture Ember',
                 'contextLimit': 200704, 'outputLimit': 32000, 'providerId': 'meta',
-                'profileId': 'fixture-profile', 'defaultReasoningEffort': 'high', 'variants': ['minimal', 'high']}])
+                'profileId': 'fixture-profile', 'isActive': params.get('sessionId') == session,
+                'defaultReasoningEffort': 'high', 'variants': ['minimal', 'high']}])
         record('catalog', source=result['source'])
         if os.environ.get('VENDOR_ROOTS_FAILURE') == 'catalog':
             output(id=request['id'], error={'code': -32000, 'message': 'synthetic catalogue failure'})

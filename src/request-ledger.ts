@@ -3,7 +3,7 @@ import { readFileSync, realpathSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { metadataLedger } from "pi-tether-core/metadata-ledger";
-import { museRequestUsage } from "./usage.js";
+import { museRequestUsage, unattributedUsage, usageIdentity, UNAVAILABLE_COST } from "./usage.js";
 import { museResponseIdentity } from "./model-route.js";
 import { quotaPayload } from "./rate-limit.js";
 const packageVersion: string = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -131,15 +131,20 @@ export class MuseLedger {
         method: frame.method, turnId: p.turnId ?? null,
         attempt: num(p.attempt), nextAttempt: num(p.nextAttempt), maxAttempts: num(p.maxAttempts),
         retryDelayMs: num(p.retryDelayMs), httpStatus: num(p.httpStatus),
-        errorKind: typeof p.errorKind === "string" ? p.errorKind : null,
-        reason: typeof p.reason === "string" ? p.reason : null,
-        system: typeof p.system === "string" ? p.system : null,
+        // Keep only native typed codes; never persist vendor retry prose.
+        errorKind: typeof p.errorKind === "string" && /^(server|overloaded|backpressured|rate[_-]?limit(ed)?|network|timeout|quota[_-]?exceeded|authRequired|client_attestation_denied)$/i.test(p.errorKind) ? p.errorKind : null,
+        system: p.system === "meta" ? "meta" : null,
         sourceRange: p.sourceRange ?? null, viewCursor: p.viewCursor ?? null,
       });
     }
     if (frame.method === "session/tokenUsage") {
-      const id = p.sourceRange?.last?.id ?? p.viewCursor;
-      if (typeof id !== "string" || this.seen.has(id)) return;
+      const id = usageIdentity(p);
+      if (!id) {
+        if (p.usage || p.totalTokens !== undefined || p.promptTokens !== undefined || p.cumulative !== undefined)
+          this.record("usage_unattributed", unattributedUsage(p, museRequestUsage(this.pickerModel, p).native));
+        return;
+      }
+      if (this.seen.has(id)) return;
       this.seen.add(id);
       const { native, tokens, recordCost, recordCostBasis, issues, empty } = museRequestUsage(this.pickerModel, p, id);
       const { responseModel, responseModelSource } = this.pickerModel ? museResponseIdentity(this.pickerModel) : {};
@@ -156,6 +161,7 @@ export class MuseLedger {
         usageIssues: issues.length ? issues : null,
         responseModel: responseModel ?? null,
         responseModelSource: responseModelSource ?? null,
+        cost: recordCost ? { ...recordCost, basis: "list-price-estimate" } : UNAVAILABLE_COST,
         referenceCost: recordCost,
         referenceCostSource: recordCostBasis,
         referenceCostPartial: !recordCost || [tokens.input, tokens.output, tokens.cacheRead, tokens.cacheWrite].some(v => v === null),

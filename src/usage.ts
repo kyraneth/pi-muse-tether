@@ -1,6 +1,7 @@
 import { calculateCost } from "@earendil-works/pi-ai";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
-import { applyTetherUsage, type TetherUsageInput } from "pi-tether-core/usage";
+import { applyTetherStepUsage, applyTetherUsage, sumPartialCost, type TetherUsageInput } from "pi-tether-core/usage";
+import { priceKnown } from "pi-tether-core/catalog";
 import { museResponseIdentity } from "./model-route.js";
 
 /** API reference metadata, not entitlement or an observed physical model. */
@@ -10,9 +11,17 @@ export function museApiReference(pickerId: string) {
 }
 const keys = ["input", "output", "cacheRead", "cacheWrite"] as const;
 export const UNKNOWN_RATES = { input: null, output: null, cacheRead: null, cacheWrite: null } as const;
+export const UNAVAILABLE_COST = { ...UNKNOWN_RATES, total: null, basis: "unavailable" } as const;
+function pricedReference(pickerId: string | null) {
+  const row = pickerId ? museApiReference(pickerId) : undefined;
+  return row && priceKnown(row) ? row : undefined;
+}
 export const NO_PRICE_TABLE = "unknown:no-applicable-price-table;not-subscription-billing";
 export const NO_USAGE = "unknown:no-usable-native-usage;not-subscription-billing";
 export const USAGE_BASIS = "msp:session/tokenUsage";
+export function usageIdentity(p: any): string | undefined {
+  return [p?.sourceRange?.last?.id, p?.viewCursor].find(v => typeof v === "string" && v.length > 0);
+}
 const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 const counter = (n: unknown) => typeof n === "number" && Number.isSafeInteger(n) && n >= 0 ? n : null;
 
@@ -58,42 +67,57 @@ function deriveTokens(native: Pick<MuseNativeRecord,
   return { tokens: { input, output: native.outputTokens, cacheRead, cacheWrite }, issues };
 }
 
-/** Analyze one distinct MSP usage record. The caller owns deduplication by
- * native request identity. Never withholds available counters behind version,
- * reconciliation or presence checks; unknown stays null with reason. */
-export function museRequestUsage(pickerId: string | null, p: any, requestId: string | null = null) {
+type Tokens = ReturnType<typeof deriveTokens>["tokens"];
+const emptySpend = (n: MuseNativeRecord) => keys.every(key => n[`${key}Tokens`] === null) &&
+  n.cachedTokens === null && n.reasoningTokens === null;
+
+function estimateRequest(table: ReturnType<typeof pricedReference>, tokens: Tokens, nativeTotal: number | null) {
+  if (!table?.cost || keys.every(key => tokens[key] === null)) return;
+  const estimate = calculateCost(table, {
+    input: tokens.input ?? 0, output: tokens.output ?? 0,
+    cacheRead: tokens.cacheRead ?? 0, cacheWrite: tokens.cacheWrite ?? 0,
+    totalTokens: nativeTotal ?? 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  });
+  const subtotal = sumPartialCost({
+    input: tokens.input === null ? null : estimate.input,
+    output: tokens.output === null ? null : estimate.output,
+    cacheRead: tokens.cacheRead === null ? null : estimate.cacheRead,
+    cacheWrite: tokens.cacheWrite === null ? null : estimate.cacheWrite,
+  });
+  // Keep the trusted complete estimate and the ledger's legacy unsigned zero.
+  return { partial: subtotal.partial, cost: {
+    input: estimate.input, output: estimate.output,
+    cacheRead: estimate.cacheRead, cacheWrite: estimate.cacheWrite,
+    total: subtotal.partial ? (subtotal.total === 0 ? 0 : subtotal.total) : estimate.total,
+  } };
+}
+
+function captureNative(p: any, requestId: string | null): MuseNativeRecord {
   const u = p?.usage;
-  const native: MuseNativeRecord = {
+  return {
     inputTokens: counter(u?.inputTokens), outputTokens: counter(u?.outputTokens),
     cacheReadTokens: counter(u?.cacheReadTokens), cacheWriteTokens: counter(u?.cacheWriteTokens),
     cachedTokens: counter(u?.cachedTokens), reasoningTokens: counter(u?.reasoningTokens),
     totalTokens: counter(p?.totalTokens), promptTokens: counter(p?.promptTokens),
     requestId: typeof requestId === "string" ? requestId : null,
   };
+}
+
+/** Analyze one distinct MSP usage record. The caller owns deduplication by
+ * native request identity. Never withholds available counters behind version,
+ * reconciliation or presence checks; unknown stays null with reason. */
+export function museRequestUsage(pickerId: string | null, p: any, requestId: string | null = null) {
+  const native = captureNative(p, requestId);
   const { tokens, issues } = deriveTokens(native);
-  const empty = native.inputTokens === null && native.outputTokens === null &&
-    native.cacheReadTokens === null && native.cacheWriteTokens === null &&
-    native.cachedTokens === null && native.reasoningTokens === null;
-  const table = pickerId ? museApiReference(pickerId) : undefined;
-  let recordCost: { input: number; output: number; cacheRead: number; cacheWrite: number; total: number } | null = null;
-  let recordCostBasis: string;
-  if (!table?.cost) recordCostBasis = NO_PRICE_TABLE;
-  else if (keys.every(key => tokens[key] === null)) recordCostBasis = NO_USAGE;
-  else {
-    const estimate = calculateCost(table, {
-      input: tokens.input ?? 0, output: tokens.output ?? 0,
-      cacheRead: tokens.cacheRead ?? 0, cacheWrite: tokens.cacheWrite ?? 0,
-      totalTokens: native.totalTokens ?? 0,
-      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-    });
-    recordCost = {
-      input: estimate.input, output: estimate.output, cacheRead: estimate.cacheRead,
-      cacheWrite: estimate.cacheWrite, total: estimate.total,
-    };
-    recordCostBasis = `derived:Pi-meta:${table.id};not-subscription-billing`;
-    if (keys.some(key => tokens[key] === null))
-      issues.push("partial counters; per-record estimate understates true spend");
-  }
+  const empty = emptySpend(native);
+  const table = pricedReference(pickerId);
+  const estimate = estimateRequest(table, tokens, native.totalTokens);
+  const recordCost = estimate?.cost ?? null;
+  const recordCostBasis = !table?.cost ? NO_PRICE_TABLE : !estimate ? NO_USAGE
+    : `derived:Pi-meta:${table.id};not-subscription-billing`;
+  if (estimate?.partial)
+    issues.push("partial counters; per-record estimate understates true spend");
   if (!empty && native.inputTokens !== null && tokens.input === null && !issues.some(i => i.includes("inputTokens"))) {
     // Derive already explains input nulls when inputTokens present; this guards
     // future derivation gaps without inventing a correlation.
@@ -102,30 +126,13 @@ export function museRequestUsage(pickerId: string | null, p: any, requestId: str
   return { native, tokens, recordCost, recordCostBasis, issues, empty };
 }
 
-type Cumulative = {
-  input: number | null; output: number | null; cacheRead: number | null; cacheWrite: number | null;
-  reasoning: number | null; contextTokens: number | null; totalTokens: number | null;
-};
-
-/** Sum one counter across non-empty records only when every such record has
- * it known; otherwise null (unknown total, never zero-guessed). Empty
- * records (no spend counters) carry no spend and do not taint totals, but
- * are counted in reconciliation. */
-function sumKnown(values: Array<{ value: number | null; empty: boolean }>): number | null {
-  const relevant = values.filter(v => !v.empty);
-  if (!relevant.length) return null;
-  if (relevant.some(v => v.value === null)) return null;
-  return relevant.reduce((sum, v) => sum + (v.value as number), 0);
-}
-
 /** Initial normalized usage for a new assistant message. Unknown stays null
- * with reason, never zero; Pi compaction reads totalTokens 0 until the first
- * occupancy observation arrives via applyTetherUsage. */
+ * with reason; Pi's numeric totalTokens starts at 0. */
 export function initMuseUsage(output: any) {
   if (!Array.isArray(output.nativeUsage)) output.nativeUsage = [];
   applyTetherUsage(output, {
     basis: USAGE_BASIS, versionVerified: null, reason: "transport usage not observed",
-    cost: { ...UNKNOWN_RATES, total: null, basis: "unavailable" },
+    cost: UNAVAILABLE_COST,
   });
   output.nativeCumulativeCost = null;
 }
@@ -138,72 +145,27 @@ export function initMuseUsage(output: any) {
 export function applyMuseUsage(output: any, p: any, opts: {
   requestId?: string | null; clientVersion?: string | null; sdkVersion?: string | null;
   versionVerified?: boolean | null;
+  unattributed?: boolean;
 } = {}) {
   if (!Array.isArray(output.nativeUsage)) output.nativeUsage = [];
-  const requestId = opts.requestId ?? p?.sourceRange?.last?.id ?? p?.viewCursor ?? null;
-  const rec = museRequestUsage(output.model, p, typeof requestId === "string" ? requestId : null);
-  output.nativeUsage.push(rec.native);
+  const requestId = opts.unattributed ? null : opts.requestId ?? usageIdentity(p) ?? null;
+  const native = captureNative(p, requestId);
+  if (opts.unattributed) {
+    // Numeric observations without a native key are visible, but not additive
+    // and not safe to deduplicate. Preserve the observed cumulative separately.
+    (output.nativeUnattributedUsage ??= []).push(unattributedUsage(p, native));
+  } else output.nativeUsage.push(native);
+  const unbound: unknown[] = output.nativeUnattributedUsage ?? [];
   const records: MuseNativeRecord[] = output.nativeUsage;
 
-  // Recompute cumulative deterministically from all observed records so a
-  // later partial never silently keeps an earlier complete total.
-  const derived = records.map(native => {
-    const { tokens, issues } = deriveTokens(native);
-    const empty = native.inputTokens === null && native.outputTokens === null &&
-      native.cacheReadTokens === null && native.cacheWriteTokens === null &&
-      native.cachedTokens === null && native.reasoningTokens === null;
-    return { native, tokens, issues, empty };
-  });
+  const derived = records.map(native => ({ native, ...deriveTokens(native), empty: emptySpend(native) }));
   const nonEmpty = derived.filter(d => !d.empty);
-  const cumulative: Cumulative = {
-    input: sumKnown(derived.map(d => ({ value: d.tokens.input, empty: d.empty }))),
-    output: sumKnown(derived.map(d => ({ value: d.tokens.output, empty: d.empty }))),
-    cacheRead: sumKnown(derived.map(d => ({ value: d.tokens.cacheRead, empty: d.empty }))),
-    cacheWrite: sumKnown(derived.map(d => ({ value: d.tokens.cacheWrite, empty: d.empty }))),
-    reasoning: sumKnown(derived.map(d => ({ value: d.native.reasoningTokens, empty: d.empty }))),
-    contextTokens: null, totalTokens: null,
-  };
-  for (const { native } of derived) {
-    if (native.totalTokens !== null) cumulative.contextTokens = native.totalTokens;
-  }
-  if (cumulative.input !== null && cumulative.output !== null &&
-    cumulative.cacheRead !== null && cumulative.cacheWrite !== null) {
-    cumulative.totalTokens = cumulative.input + cumulative.output + cumulative.cacheRead + cumulative.cacheWrite;
-  }
+  const table = pricedReference(output.model);
+  const versionVerified = opts.versionVerified ?? null;
+  const multiStep = records.length > 1;
 
-  // Cost: sum per-record estimates (preserving tier boundaries) only when
-  // every non-empty record is fully known; otherwise unknown total.
-  const table = output.model ? museApiReference(output.model) : undefined;
-  let cost: NonNullable<TetherUsageInput["cost"]>;
-  const perRecordCosts: Array<number | null> = [];
-  let costKnown = Boolean(table?.cost) && nonEmpty.length > 0;
-  if (costKnown) {
-    const sums = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-    for (const d of derived) {
-      if (d.empty) continue;
-      if (keys.some(key => d.tokens[key] === null)) { costKnown = false; break; }
-      const estimate = calculateCost(table!, {
-        input: d.tokens.input as number, output: d.tokens.output as number,
-        cacheRead: d.tokens.cacheRead as number, cacheWrite: d.tokens.cacheWrite as number,
-        totalTokens: d.native.totalTokens ?? 0,
-        cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
-      });
-      perRecordCosts.push(estimate.total);
-      sums.input += estimate.input; sums.output += estimate.output;
-      sums.cacheRead += estimate.cacheRead; sums.cacheWrite += estimate.cacheWrite;
-      sums.total += estimate.total;
-    }
-    cost = costKnown
-      ? { ...sums, basis: "list-price-estimate" }
-      : { ...UNKNOWN_RATES, total: null, basis: "unavailable" };
-  } else {
-    for (const _record of derived) perRecordCosts.push(null);
-    cost = { ...UNKNOWN_RATES, total: null, basis: "unavailable" };
-  }
-
-  // Reason: join distinct record issues plus cumulative-level explanations.
-  // Never empty when any counter is null; null only when all seven counters
-  // are known and the transport build is verified or untracked.
+  // Join distinct evidence gaps. Keep the last observed occupancy for
+  // diagnostics only; never promote an earlier observation into Pi's fields.
   const reasons: string[] = [];
   const pushReason = (r: string) => { if (r && !reasons.includes(r)) reasons.push(r); };
   if (!nonEmpty.length) pushReason(table?.cost ? NO_USAGE : NO_PRICE_TABLE);
@@ -212,32 +174,42 @@ export function applyMuseUsage(output: any, p: any, opts: {
     pushReason(NO_USAGE);
   for (const d of derived) for (const issue of d.issues) pushReason(issue);
   for (const key of keys) {
-    if (cumulative[key] === null && nonEmpty.some(d => (d.tokens as any)[key] === null)) {
-      // At least one spend record lacks this counter; total is unknown.
-      // Suppress only when a record issue already names this counter.
-      const named = key === "input" ? "input" : key === "output" ? "output" : "cache";
-      if (!reasons.some(r => r.includes(named))) {
-        pushReason(`${key} not reported in every native request; total unknown`);
-      }
-    }
+    const named = key === "input" ? "input" : key === "output" ? "output" : "cache";
+    if (nonEmpty.some(d => d.tokens[key] === null) && !reasons.some(r => r.includes(named)))
+      pushReason(`${key} not reported in every native request; total unknown`);
   }
-  if (cumulative.reasoning === null) {
-    if (nonEmpty.length && nonEmpty.every(d => d.native.reasoningTokens === null))
-      pushReason("reasoning not reported separately");
-    else if (nonEmpty.some(d => d.native.reasoningTokens === null))
-      pushReason("reasoning missing in some native requests; total unknown");
-  }
-  if (cumulative.contextTokens === null && nonEmpty.length)
+  if (nonEmpty.length && nonEmpty.every(d => d.native.reasoningTokens === null))
+    pushReason("reasoning not reported separately");
+  else if (nonEmpty.some(d => d.native.reasoningTokens === null))
+    pushReason("reasoning missing in some native requests; total unknown");
+  if (nonEmpty.length && records.at(-1)?.totalTokens === null)
     pushReason("context occupancy (totalTokens) not reported");
-  const versionVerified = opts.versionVerified ?? null;
+  if (multiStep && nonEmpty.length < records.length) pushReason("some native requests reported no spend counters");
+  if (unbound.length) pushReason("native usage missing request identity; unattributed evidence is not included in totals");
   if (versionVerified === false) pushReason("transport version not verified");
-  // Core adds its own generic fallback when reason is null and any counter
-  // is null; pass explicit null only when everything is known.
-  const allKnown = cumulative.input !== null && cumulative.output !== null &&
-    cumulative.cacheRead !== null && cumulative.cacheWrite !== null &&
-    cumulative.reasoning !== null && cumulative.contextTokens !== null &&
-    cumulative.totalTokens !== null;
-  const reason = reasons.length ? reasons.join("; ") : null;
+  const common = { basis: USAGE_BASIS, versionVerified, reason: reasons.join("; ") || null };
+
+  // Pass one step per observed identity in frame order, even when it has no
+  // counters. Price each request separately to keep its original price tier.
+  // Keep the historical unsigned-zero convention for normalized counters,
+  // and the historical single-step estimate completeness rule.
+  const unsignedZero = (n: number | null) => n === 0 ? 0 : n;
+  const steps: TetherUsageInput[] = derived.map(({ native, tokens }) => {
+    const complete = keys.every(key => tokens[key] !== null);
+    const estimate = (multiStep || complete) ? estimateRequest(table, tokens, native.totalTokens) : undefined;
+    return {
+      ...common, input: unsignedZero(tokens.input), output: unsignedZero(tokens.output),
+      cacheRead: unsignedZero(tokens.cacheRead), cacheWrite: unsignedZero(tokens.cacheWrite),
+      reasoning: unsignedZero(native.reasoningTokens), contextTokens: native.totalTokens,
+      totalTokens: complete ? keys.reduce((sum, key) => sum + tokens[key]!, 0) : null,
+      cost: estimate ? { ...estimate.cost, basis: "list-price-estimate" } : UNAVAILABLE_COST,
+    };
+  });
+  const label = steps.length ? applyTetherStepUsage(output, steps) : null;
+  if (!steps.length) applyTetherUsage(output, { ...common, cost: UNAVAILABLE_COST });
+  if (label) output.museUsageLabel = label;
+  else delete output.museUsageLabel;
+  const { transport, cost } = output.usage;
 
   // Reconciliation: numeric/metadata only, no text/secrets. Preserve every
   // ambiguous or invalid observation with its raw values; never guess a
@@ -258,9 +230,11 @@ export function applyMuseUsage(output: any, p: any, opts: {
     nativeCacheReadTokens: sumRaw(n => n.cacheReadTokens), nativeCacheWriteTokens: sumRaw(n => n.cacheWriteTokens),
     nativeCachedTokens: sumRaw(n => n.cachedTokens), nativeReasoningTokens: sumRaw(n => n.reasoningTokens),
     occupancyObservations: derived.filter(d => d.native.totalTokens !== null).length,
-    lastOccupancy: cumulative.contextTokens,
-    spendTotal: cumulative.totalTokens,
-    perRecordCostTotals: perRecordCosts,
+    lastOccupancy: records.findLast(n => n.totalTokens !== null)?.totalTokens ?? null,
+    spendTotal: transport.totalTokens,
+    ...(unbound.length ? { unattributedNativeUsage: unbound } : {}),
+    perRecordCostTotals: !multiStep && table?.cost && nonEmpty.length && cost.total === null
+      ? [] : steps.map(step => step.cost?.total ?? null),
     ...(table?.cost ? { priceTable: { source: "pi-catalog", provider: "meta", model: table.id } } : {}),
   };
   const ambiguousCache: Array<Record<string, unknown>> = [];
@@ -287,20 +261,30 @@ export function applyMuseUsage(output: any, p: any, opts: {
       ...(opts.sdkVersion ? { sdk: opts.sdkVersion } : {}),
     };
   }
-  if (!costKnown && nonEmpty.length && table?.cost)
-    reconciliation.costNote = "cumulative list-price total unknown; per-record partials preserved";
-  else if (!table?.cost && nonEmpty.length)
+  if (!table?.cost && nonEmpty.length)
     reconciliation.costNote = NO_PRICE_TABLE;
+  else if (table?.cost && nonEmpty.length && cost.total === null)
+    reconciliation.costNote = "cumulative list-price total unknown; per-record partials preserved";
+  else if (cost.partial === true)
+    reconciliation.costNote = "cumulative list-price subtotal is partial (lower bound)";
 
-  applyTetherUsage(output, {
-    input: cumulative.input, output: cumulative.output,
-    cacheRead: cumulative.cacheRead, cacheWrite: cumulative.cacheWrite,
-    reasoning: cumulative.reasoning,
-    contextTokens: cumulative.contextTokens, totalTokens: cumulative.totalTokens,
-    basis: USAGE_BASIS, versionVerified, reason: allKnown && !reasons.length ? null : reason,
-    reconciliation, cost,
-  });
-  output.nativeCumulativeCost = finite(p?.cumulative?.cost?.usd)
-    ? { usd: p.cumulative.cost.usd, partial: p.cumulative.cost.partial === true, source: "native:server-estimate;cumulative;not-added" }
-    : output.nativeCumulativeCost ?? null;
+  // Core owns the final-step marker. Retain the Muse evidence beside it.
+  transport.reconciliation = { ...reconciliation, ...transport.reconciliation };
+  if (!opts.unattributed && finite(p?.cumulative?.cost?.usd))
+    output.nativeCumulativeCost = { usd: p.cumulative.cost.usd, partial: p.cumulative.cost.partial === true, source: "native:server-estimate;cumulative;not-added" };
+}
+
+export function unattributedUsage(p: any, native: MuseNativeRecord) {
+  const c = p?.cumulative;
+  return {
+    reason: "missing_identity", additive: false,
+    observed: native,
+    cumulative: c ? {
+      promptTokens: counter(c.promptTokens), outputTokens: counter(c.outputTokens),
+      totalTokens: counter(c.totalTokens), cacheReadTokens: counter(c.cacheReadTokens),
+      cacheWriteTokens: counter(c.cacheWriteTokens),
+      costUsd: finite(c.cost?.usd) ? c.cost.usd : null,
+      costPartial: typeof c.cost?.partial === "boolean" ? c.cost.partial : null,
+    } : null,
+  };
 }

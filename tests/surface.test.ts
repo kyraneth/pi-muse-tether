@@ -14,7 +14,7 @@ import { applyMuseUsage, initMuseUsage } from "../src/usage.js";
 import { getBuiltinModels } from "@earendil-works/pi-ai/providers/all";
 import {
   quotaPayload,
-  quotaExhausted,
+  quotaMeterFull,
   setQuotaListener,
   publishQuota,
 } from "../src/rate-limit.js";
@@ -158,15 +158,16 @@ describe("Muse surface contracts; no inference", () => {
     applyMuseUsage(o, p);
     applyMuseUsage(o, { ...p, totalTokens: 111 });
     expect(o.nativeUsage[0].inputTokens).toBe(100);
-    expect(o.usage.input).toBe(40);
-    expect(o.usage.cacheRead).toBe(160);
-    expect(o.usage.output).toBe(20);
+    expect(o.usage.input).toBe(20);
+    expect(o.usage.cacheRead).toBe(80);
+    expect(o.usage.output).toBe(10);
     expect(o.usage.reasoning).toBe(10);
     expect(o.usage.totalTokens).toBe(111);
     expect(o.usage.transport.contextTokens).toBe(111);
     expect(o.usage.transport.totalTokens).toBe(220);
     expect(o.usage.availability).toBe("reported");
-    expect(o.usage.transport.basis).toBe("msp:session/tokenUsage");
+    expect(o.usage.transport.basis).toBe("multi-step");
+    expect(o.usage.transport.stepTotals).toEqual({ input: 40, output: 20, cacheRead: 160, cacheWrite: 0 });
     expect(o.usage.transport.reason).toBeNull();
     const { cost } = getBuiltinModels("meta").find(row => row.id === "muse-spark-1.3-contributor")!;
     expect(o.usage.cost.total).toBeCloseTo((40 * cost.input + 160 * cost.cacheRead + 20 * cost.output) / 1e6, 12);
@@ -188,7 +189,7 @@ describe("Muse surface contracts; no inference", () => {
     expect(unknown.usage.transport.reason).toMatch(/input|cache/);
     expect(unknown.usage.cost.total).toBeNull();
   });
-  it("never prices absent usage and never completes totals from partial records", () => {
+  it("never prices absent usage or mistakes a known subtotal for a complete price", () => {
     const o = make();
     applyMuseUsage(o, { totalTokens: 123, cumulative: { cost: { usd: 4 } } });
     expect(o.usage.cost.total).toBeNull();
@@ -199,12 +200,15 @@ describe("Muse surface contracts; no inference", () => {
     applyMuseUsage(o, { usage: { inputTokens: 10, cachedTokens: 3 } });
     applyMuseUsage(o, { usage: { outputTokens: 5, cacheWriteTokens: 0 } });
     expect(o.usage.input).toBeNull();
-    expect(o.usage.output).toBeNull();
+    expect(o.usage.output).toBe(5);
     expect(o.usage.cacheRead).toBeNull();
-    expect(o.usage.cacheWrite).toBeNull();
-    expect(o.usage.totalTokens).toBe(123);
+    expect(o.usage.cacheWrite).toBe(0);
+    expect(o.usage.totalTokens).toBe(0); // Pi's fallback; no final-step total was observed.
+    expect(o.usage.transport).toMatchObject({ contextTokens: null, totalTokens: null,
+      stepTotals: { input: null, output: 5, cacheRead: 3, cacheWrite: 0 } });
     expect(o.usage.transport.reason).toMatch(/cache split incomplete|not reported/);
-    expect(o.usage.cost.total).toBeNull();
+    expect(o.usage.cost).toMatchObject({ input: null, partial: true });
+    expect(o.usage.cost.total).toBeGreaterThan(0);
     expect(o.usage.transport.reconciliation.nonEmpty).toBe(2);
     const cost = { ...o.usage.cost };
     applyMuseUsage(o, { usage: {} });
@@ -246,8 +250,8 @@ describe("Muse surface contracts; no inference", () => {
     expect(payload.window.usedPercent).toBe(101);
     expect(JSON.stringify(payload)).not.toContain("NEVER");
     expect(quotaPayload(undefined).weekly.usedPercent).toBeNull();
-    expect(quotaExhausted(usage)).toBe(true);
-    expect(quotaExhausted({ window: { usedPercent: 99 } })).toBe(false);
+    expect(quotaMeterFull(usage)).toBe(true);
+    expect(quotaMeterFull({ window: { usedPercent: 99 } })).toBe(false);
     const received: any[] = [];
     setQuotaListener((p) => received.push(p));
     publishQuota(usage);

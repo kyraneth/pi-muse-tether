@@ -16,7 +16,7 @@ describe("hand-written synthetic provider catalogue", () => {
       expect(m.maxTokens).toBe(row.outputLimit);
       expect(Object.values(m.thinkingLevelMap).filter(Boolean)).toEqual(row.variants);
       expect(m.thinkingLevelMap.off).toBeNull();
-      expect(m.name).toContain(museModelRoute(m.id)?.contributorMode === "on" ? " · Contributor" : " · Normal");
+      expect(m.name).toContain(museModelRoute(m.id)?.contributorMode === "on" ? " - Contributor" : " - Normal");
     }
   });
   it.each(["muse-spark-1.3", "muse-wonder-1.0", "muse-wonder-full-1.0"])("keeps the other models when %s is absent", id => {
@@ -28,7 +28,7 @@ describe("hand-written synthetic provider catalogue", () => {
     expect(museCatalogModels({...catalog, models: catalog.models.map((m: any) => ({...m, variants}))})).toEqual([]);
   });
   it("has no required model groups and never accepts a bundled source", () => {
-    expect(museCatalogAssessment(catalog).diagnostics).not.toHaveProperty("missing");
+    expect(museCatalogAssessment(catalog).reason).toBeUndefined();
     expect(museCatalogModels({...catalog,source:"bundledCatalog"})).toEqual([]);
   });
   it("projects only the exact recipe's installed reference table and input limits", () => {

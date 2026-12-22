@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- Discover Muse models from Pi’s picker or with `/muse-doctor refresh`. Pi remembers the last list without launching Muse at startup. Models missing from a refresh stay marked until you confirm their removal; unavailable models or reasoning levels are refused before sending.
+- `/muse-login` publishes the new model list after sign-in. Unknown API prices remain unknown in the picker and in usage records.
+- Run `/tether-usage pi-muse-tether` to see the last observed allowance, or add `refresh` to ask Muse for a fresh reading. A full meter warns instead of blocking; an actual refusal from Muse still stops the request.
+- Pi’s context size follows the final model step, not the sum of all steps in a reply. The usage record still shows the reply’s estimated spend across observed steps. Uses `pi-tether-core` 0.1.7.
+- No sign-in or settings changes are expected when upgrading. The old `~/.cache/pi-muse-tether/catalogue.json` is left untouched and unused.
+
 ## 0.2.13
 
 - Keep turns running when Muse 1.5.x cuts a large tool result. Pi reports which tool was cut and how much Muse showed and omitted, and keeps the full result in the session journal.

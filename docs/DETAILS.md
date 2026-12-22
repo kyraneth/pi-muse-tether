@@ -30,7 +30,7 @@ The live `model/list` catalog supplies windows, output limits, image capability 
 
 Contributor mode is a **model choice**, not an integration caveat. Spark 1.3 has two IDs for one contributor recipe; Spark 1.2 and Wonder expose separate Normal and Contributor choices. The logical selector and derived response identity are not independently observed physical-backend telemetry. Spark has the broader live qualification history; catalog/loader coverage of Wonder does not establish equal workload qualification.
 
-The running Pi’s built-in Meta catalogue supplies API rates and image resize metadata for the exact recipe, if present. Missing tables stay unknown (for example, unlisted Wonder contributor recipes); missing counters can make an estimate partial. The request ledger’s `referenceCost` is calculated once per distinct MSP usage record, using that record's input total (uncached plus cache reads and writes) for any price tier. Pi messages sum those estimates; native cumulative cost is shown separately and not added. Context totals are the last reported occupancy, not cumulative spend. These estimates are neither a subscription invoice nor proof of the cost of every physical attempt. Pi still owns image normalization and the user’s auto-resize setting.
+The running Pi’s built-in Meta catalogue supplies API rates and image resize metadata for the exact recipe, if present. Missing tables stay unknown (for example, unlisted Wonder contributor recipes); missing counters can make an estimate partial. The request ledger’s `referenceCost` is calculated once per distinct MSP usage record, using that record's input total (uncached plus cache reads and writes) for any price tier. Pi’s message uses the final identified model step’s counters for context size and keeps the estimated spend across observed steps in the usage record. A step that has an identity but no counters stays unknown and makes any reply cost subtotal partial. A request that sends no usage frame at all is invisible: the recorded cost is then only a lower bound and cannot be marked partial, and context size follows the last request that sent an identifiable usage frame. An unidentified frame is kept as evidence, not counted as another request. Native cumulative cost is kept separately and never added. These estimates are neither a subscription invoice nor proof of the cost of every physical attempt. Pi still owns image normalization and the user’s auto-resize setting.
 
 ## Configuration and prompt ownership
 
@@ -78,6 +78,8 @@ Abort propagates Pi's signal, retires the host/bridge and retains emitted conten
 
 Each authored SDK command is sent once by the tether, but Muse may retry transient/server model failures inside the same turn before Pi sees an answer. Pi's retry setting cannot prevent those attempts. Retry notifications are not extra known billable completions. Refusal, auth, quota, policy and attestation checks stop first. The vendor's retry kind and HTTP status are optional open-vocabulary fields, so an unknown or missing kind is reported with the recorded cause instead of ending a live turn, and exhaustion preserves the HTTP status. An uncertain Pi retry refuses without new admission. Only known nothing-admitted overloaded/backpressured SDK errors allow an ordinary subsequent attempt.
 
+The tether records `pi.provider.retry` with separate `vendor-turn` and `vendor-model` layers. A missing retry counter stays unknown; a notice is not a completion or charge.
+
 No pinned SDK per-turn disable-retry control is qualified. Startup retry settings have been observed in offline surfaces but effective loading and zero-retry semantics remain unproved; they are not applied by this tether.
 
 ### Redaction and result shape
@@ -98,7 +100,13 @@ The complete wrapper is qualified on `1.5.0-R11039.1` and `1.5.1-R11278.1` only:
 
 ### Quota, usage and accounting
 
-Native percentage/reset telemetry may initially be absent. Rounded 0% is not proof of no consumption, and other traffic shares the allowance. Real 403/account refusals stop; the tether does not route around entitlement. Only one account was qualified, not multi-account scaling or isolation. Native counter conventions are retained without counting cache twice. The ledger is best-effort metadata, not a complete physical-attempt or subscription billing audit. No valid cross-route latency comparison or cache-lifetime guarantee is claimed.
+Native percentage/reset telemetry may initially be absent. A full meter warns; the tether does not block `turn/start` on an allowance estimate. Muse's own quota, account, and policy refusals still stop without replay or alternate entitlement. No quota query runs before turns or on a timer.
+
+`/tether-usage pi-muse-tether` shows observed allowance, including `usage/changed` pushes. Add `refresh` for an explicit vendor read on the ordinary signed-in config home: `muse usage --json` can mint and atomically renew that login. Unknown window lengths and unverified login continuity remain marked as such. Experimental `usage/refresh` is not used on legacy private hosts: renewing there could replace the credential symlink instead of renewing the real login. A dedicated serving home is not enabled. Missing/refused refreshes are shown as unavailable, not guessed from older pushes.
+
+Path validation cannot close the window between the tether’s checks and the client’s open; a complete fix requires the client to open the login file relative to an already verified directory descriptor.
+
+Rounded 0% is not proof of no consumption, and other traffic shares the allowance. Native counters without a request identity remain visible as unattributed and non-additive. The ledger is best-effort metadata, not a complete physical-attempt or subscription billing audit. No valid cross-route latency comparison or cache-lifetime guarantee is claimed.
 
 ### Empty catalog over some IPv6 paths
 

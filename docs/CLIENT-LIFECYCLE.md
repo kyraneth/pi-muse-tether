@@ -30,10 +30,10 @@ observed identity change; unknown override launchers are probed each time.
 
 ## Identity and login
 
-`/muse-login` runs the official `muse login` command. Pi displays the official Meta sign-in link and device code; Escape cancels and stops the client. The command does not read or copy the login file. After sign-in it checks the subscription plan and model catalogue through the official client, without sending a model prompt. Missing account or catalogue information is reported as unavailable.
+`/muse-login` runs the official `muse login` command. Pi displays the official Meta sign-in link and device code; Escape cancels and stops the client. The command does not read or copy the login file. After sign-in it checks the model catalogue without a model prompt or an allowance mint. Read allowance explicitly with `/tether-usage pi-muse-tether refresh`; the official client may renew and rewrite its own login file under the vendor's lock. The tether does not read or record credential contents. Legacy serving continues to use disposable private settings; it does not claim a separately signed-in dedicated home.
 
-The official client resolves login to `MUSE_AUTH_PATH`, else
-`$XDG_CONFIG_HOME/muse/auth.json`, else `$HOME/.config/muse/auth.json`.
+The allowance reader checks `$XDG_CONFIG_HOME/muse/auth.json` or, when
+`XDG_CONFIG_HOME` is unset, `$HOME/.config/muse/auth.json`.
 On this node, metadata-only inspection found the existing login at
 `~/.config/muse/auth.json` (regular file, mode 0600); no token contents were
 read, copied or printed. The official binary installed by the copied launcher
@@ -45,8 +45,7 @@ own isolated settings/trust files and symlinks only `config/muse/auth.json` to
 the existing login. It stats the real file before/after, verifies that the
 symlink still points to the same destination, and stops if the client replaces
 that symlink. Legitimate rotation of the real destination is recorded as
-metadata, not copied or repaired. Explicit `MUSE_AUTH_PATH` is inherited by the
-official client. There is no impersonation, second credential store, or API-key
+metadata, not copied or repaired. There is no impersonation, second credential store, or API-key
 fallback; `META_API_KEY` is excluded from the model host environment.
 
 Catalogue discovery and each Muse host give only their vendor subprocesses

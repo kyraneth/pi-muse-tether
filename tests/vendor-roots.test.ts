@@ -1,14 +1,15 @@
 import { expect, it } from 'vitest';
 import { spawn } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, readdir, readlink, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, readlink, realpath, stat, symlink, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
+import { refreshFixtureCatalogue } from './catalog-rpc.js';
 
 const model = 'muse-ember-1.1';
 const nonRoot = process.getuid !== undefined && process.getuid() !== 0;
 
 async function run(layout: 'hard-ro' | 'granted' | 'writable', mode: 'list' | 'turn', seedCatalog = false, failure?: 'catalog' | 'skills' | 'replaced-login') {
-  const root = await mkdtemp(join(tmpdir(), 'muse-vendor-roots-'));
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'muse-vendor-roots-')));
   const home = join(root, 'home'), temp = join(root, 'tmp'), work = join(root, 'work');
   const config = join(home, 'config'), agent = join(root, 'agent');
   const data = join(home, 'data'), cache = join(home, 'cache'), state = join(home, 'state');
@@ -28,21 +29,30 @@ async function run(layout: 'hard-ro' | 'granted' | 'writable', mode: 'list' | 't
   // Pi's --list-models probes available providers. Never inherit API keys,
   // agent options or other providers' configuration into this offline fixture.
   const env = { PATH: process.env.PATH, LANG: 'C.UTF-8', HOME: home, TMPDIR: temp, XDG_CONFIG_HOME: config, XDG_DATA_HOME: data,
-    XDG_CACHE_HOME: cache, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent, PI_OFFLINE: '1',
+    XDG_CACHE_HOME: cache, XDG_STATE_HOME: state, PI_CODING_AGENT_DIR: agent, PI_CODING_AGENT_SESSION_DIR: join(root, 'sessions'), PI_OFFLINE: '1',
     PI_MUSE_TETHER_PROOF_HOME: root, PI_MUSE_TETHER_QUALIFICATION_HOME: qualification,
     PI_MUSE_TETHER_LEDGER_ORIGIN: 'test', PI_MUSE_TETHER_LEDGER_PATH: ledger, PI_MUSE_TETHER_LIVE: '1',
     PI_MUSE_TETHER_BINARY: resolve('tests/fixtures/vendor-roots.py'), MUSE_NO_AUTO_UPDATE: '1',
     VENDOR_ROOTS_LOG: log, VENDOR_ROOTS_AUTH: auth, VENDOR_ROOTS_SEED_CATALOG: seedCatalog ? '1' : '0', VENDOR_ROOTS_FAILURE: failure ?? '',
   };
-  const args = ['-ne', '-ns', '-np', '-nc', '--no-mcp', '-e', resolve('index.ts'), ...(mode === 'list' ? ['--list-models', model] : [
+  const pi = resolve('node_modules/.bin/pi'), entry = resolve('index.ts');
+  const refresh = await refreshFixtureCatalogue(pi, entry, env, work);
+  await writeFile(join(root, 'refresh.json'), JSON.stringify(refresh, null, 2));
+  expect(refresh.code, refresh.stderr).toBe(0);
+  expect(refresh.outcome, refresh.stdout).toBe(failure === 'catalog' ? 'failed (failed; storage: unchanged)' : 'success (updated; storage: committed)');
+  const args = ['-ne', '-ns', '-np', '-nc', '--no-mcp', '-e', entry, ...(mode === 'list' ? ['--list-models', model] : [
     '--no-session', '--mode', 'json', '-p', '--provider', 'pi-muse-tether', '--model', model, '--thinking', 'minimal', '--no-tools', 'Offline vendor roots test',
   ])];
-  const child = spawn(resolve('node_modules/.bin/pi'), args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn(pi, args, { cwd: work, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let stdout = '', stderr = '';
   child.stdout.setEncoding('utf8').on('data', part => stdout += part);
   child.stderr.setEncoding('utf8').on('data', part => stderr += part);
   const code = await new Promise<number | null>((ok, fail) => { child.once('error', fail); child.once('close', ok); });
-  const wire: any[] = (await readFile(log, 'utf8')).trim().split('\n').map(line => JSON.parse(line));
+  await writeFile(join(root, 'pi.stdout.txt'), stdout);
+  await writeFile(join(root, 'pi.stderr.txt'), stderr);
+  const wire: any[] = (await readFile(log, 'utf8').catch(error => {
+    throw new Error(`expected fixture vendor calls at ${log}; Pi exit=${code}\nstdout:\n${stdout}\nstderr:\n${stderr}`, { cause: error });
+  })).trim().split('\n').map(line => JSON.parse(line));
   // Pi's loader and Node can own their own caches under TMPDIR.
   const scratch = (await readdir(temp)).filter(name => /^pi-muse-(?:host|discovery)-/.test(name));
   const result = { root, args, code, stdout, stderr, scratch, wire, loginBefore: before, loginAfter: await metadata() };

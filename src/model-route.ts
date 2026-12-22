@@ -1,7 +1,9 @@
-/** Shape only, never an availability allowlist. The host checks model/list
+import { validModelId } from "pi-tether-core/catalog";
+
+/** Muse's wire naming rules narrow the shared projection grammar. The host checks model/list
  * again before submitting a turn. Contributor suffixes are local CLI recipes. */
 export const isMuseModelId = (id: unknown): id is string =>
-  typeof id === "string" && /^muse-[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(id);
+  validModelId(id) && /^muse-[a-z0-9]+(?:[.-][a-z0-9]+)*$/.test(id);
 
 /** Verified 2026-11-10 by official-client contributor on/off request traces
  * (the wire model ID changes only for these) and direct Meta API requests.

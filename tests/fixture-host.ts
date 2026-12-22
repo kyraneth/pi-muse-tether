@@ -97,6 +97,7 @@ export async function openFixtureHost(options:MuseHostOptions):Promise<MuseHost>
     return;
    }
    if (fixtureState.quotaPush) notify("usage/changed", fixtureState.quotaPush);
+   for (const [method, params] of fixtureState.retryFacts ?? []) notify(method, { turnId:p.commandId, ...params });
    if(quota) {
     await record({kind:"quota",phase:"terminal"});
     notify("turn/completed",{turnId:p.commandId,terminal:"failed",error:{kind:"rate_limit",message:"Synthetic rate limit HTTP 429",httpStatus:429,quota:{}}});return;

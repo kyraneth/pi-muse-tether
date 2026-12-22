@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MuseHost } from "../src/host.js";
 import { createMuseProvider } from "../src/provider.js";
-import { quotaExhausted, setQuotaListener } from "../src/rate-limit.js";
+import { quotaMeterFull, setQuotaListener, quotaStatusLine } from "../src/rate-limit.js";
 import { flushMuseLedger, museLedgerPath } from "../src/request-ledger.js";
 import { setRetryStatusListener } from "../src/retry-status.js";
 
@@ -262,9 +262,9 @@ it("usage event carrying no data is never read as quota exhaustion or logged as 
     window: { usedPercent: null, resetsAtMs: null, windowDurationMins: null },
     weekly: { usedPercent: null, resetsAtMs: null },
   };
-  expect(quotaExhausted(undefined)).toBe(false);
-  expect(quotaExhausted({})).toBe(false);
-  expect(quotaExhausted(emptyUsage)).toBe(false);
+  expect(quotaMeterFull(undefined)).toBe(false);
+  expect(quotaMeterFull({})).toBe(false);
+  expect(quotaMeterFull(emptyUsage)).toBe(false);
 
   const wire = makeWireHost({ usageRead: { usage: emptyUsage }, live: true });
   try {
@@ -282,28 +282,22 @@ it("usage event carrying no data is never read as quota exhaustion or logged as 
   }
 });
 
-it("usage/read at 100% refuses before turn/start and surfaces reset time without Pi auto-retry", async () => {
+it("a full push visibly warns and a timed turn still goes to Muse", async () => {
   vi.stubEnv("PI_MUSE_TETHER_LIVE", "1");
   const resetMs = Date.parse("2026-11-23T06:00:00.000Z");
-  const wire = makeWireHost({
-    live: true,
-    usageRead: {
-      usage: {
-        observedAtMs: resetMs - 1000,
-        tier: "pro",
-        window: { usedPercent: 100, resetsAtMs: resetMs, windowDurationMins: 300 },
-        weekly: { usedPercent: 40, resetsAtMs: resetMs + 86400000 },
-      },
-    },
-  });
+  const published: string[] = [];
+  setQuotaListener(figure => published.push(quotaStatusLine(figure)));
+  const wire = makeWireHost({ live: true });
   try {
     await wire.host.open();
-    const err = await wire.host.submitInput("never sent").catch((e: any) => e);
-    expect(err.message).toMatch(/limit reached/);
-    expect(err.message).toContain("2026-11-23T06:00:00.000Z");
-    expect(wire.writes.some((w) => w.method === "turn/start")).toBe(false);
-    expect(isRetryableAssistantError({ stopReason: "error", errorMessage: err.message } as any)).toBe(false);
+    wire.host.receive({method:"usage/changed", params:{window:{usedPercent:100, resetsAtMs:resetMs, windowDurationMins:300}}});
+    expect(published).toHaveLength(1);
+    expect(published[0]).toMatch(/5h 100%.*reported full; Muse decides admission/);
+    await expect(wire.host.submitInput("do not block locally")).resolves.toHaveProperty("turnId");
+    expect(wire.writes.filter(w => w.method === "turn/start")).toHaveLength(1);
+    expect(wire.host.fencedReason).toBeUndefined();
   } finally {
+    setQuotaListener(undefined);
     await wire.host.close();
   }
 });

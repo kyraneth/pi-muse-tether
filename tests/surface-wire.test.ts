@@ -141,7 +141,7 @@ it("official SDK wire carries image and each explicit effort; no SDK/model repla
       });
     }
     expect(f.writes.filter((x) => x.method === "turn/start")).toHaveLength(7);
-    expect(f.writes.filter((x) => x.method === "usage/read")).toHaveLength(7);
+    expect(f.writes.filter((x) => x.method.startsWith("usage/"))).toHaveLength(0);
     await flushMuseLedger();
     const body = await readFile(museLedgerPath(), "utf8");
     const admissions = body.trim().split("\n").map(line => JSON.parse(line)).filter(r => r.type === "turn_admitted");
@@ -160,16 +160,21 @@ it("official SDK wire carries image and each explicit effort; no SDK/model repla
     await f.host.close();
   }
 });
-it("quota exhaustion refuses before turn/start on real SDK transport", async () => {
+it("a full allowance push warns but never prevents a real SDK turn/start", async () => {
   vi.stubEnv("PI_MUSE_TETHER_LIVE", "1");
   const f = fixture(true);
+  const figures: any[] = [];
+  setQuotaListener(figure => figures.push(figure));
   try {
     await f.host.open();
-    await expect(f.host.submitInput("never sent")).rejects.toThrow(
-      /limit reached/,
-    );
-    expect(f.writes.some((x) => x.method === "turn/start")).toBe(false);
+    f.host.receive({method:"usage/changed", params:{window:{usedPercent:100, resetsAtMs:9}}});
+    await expect(f.host.submitInput("one actual SDK submission")).resolves.toHaveProperty("turnId");
+    expect(figures).toHaveLength(1);
+    expect(figures[0].window.usedPercent).toBe(100);
+    expect(f.writes.filter((x) => x.method === "turn/start")).toHaveLength(1);
+    expect(f.writes.some((x) => x.method.startsWith("usage/"))).toBe(false);
   } finally {
+    setQuotaListener(undefined);
     await f.host.close();
   }
 });
