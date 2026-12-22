@@ -217,7 +217,7 @@ test("retryable turn/steer is submitted once and does not replay", async () => {
   try {
     await f.host.open();
     await f.host.submitInput("fixture turn");
-    await assert.rejects(f.host.steerInput("fixture steer"), /fixture overloaded/);
+    assert.equal((await f.host.steerInput("fixture steer")).status, "refused");
     assert.deepEqual(boundary(f.calls, "turn/steer"), ["clean"]);
     assert.deepEqual(boundary(f.writes, "turn/steer"), ["clean"], "SDK must not replay a refused steer");
   } finally { await f.host.close(); }

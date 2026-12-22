@@ -1,5 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest";
-import {Connection} from "@muse-code/sdk";
+import {Connection, ProtocolError} from "@muse-code/sdk";
 import {spawn} from "node:child_process";
 import {createHash} from "node:crypto";
 import {mkdtemp} from "node:fs/promises";
@@ -31,9 +31,9 @@ async function fixture(mode="parallel", clientBuild?:string) {
  const {MuseHost}=await import("../src/host.js");
  const {createMuseProvider}=await import("../src/provider.js");
  const started=deferred(),textSeen=deferred(),firstCall=deferred(),release=deferred(),approval=deferred(),closed=deferred(),receipts=deferred(),held=deferred(),decided=deferred();
- const state:any={commands:[],events:[],opens:0,children:[],pending:[],entries:[],toolRuns:[],started,textSeen,firstCall,release,approval,closed,receipts,held,decided};
+ const state:any={commands:[],events:[],opens:0,children:[],pending:[],entries:[],notices:[],toolRuns:[],started,textSeen,firstCall,release,approval,closed,receipts,held,decided};
  let host:any, send:any;
- const provider=createMuseProvider({toolBatches:mode!=="no-batch",openHost:async(options:any)=>{
+ const provider=createMuseProvider({toolBatches:!["no-batch","sequential-steer"].includes(mode),openHost:async(options:any)=>{
   state.opens++;
   // Preserve the historical MCP-before-log compatibility seam explicitly;
   // that fixture deliberately withholds its log until MCP, unlike a live log.
@@ -64,9 +64,23 @@ async function fixture(mode="parallel", clientBuild?:string) {
    }
    else if(f.method==="turn/cancel") {reply(f,{commandId:p.commandId,status:"accepted"});notify("turn/completed",{turnId,terminal:"cancelled"});}
    else if(f.method==="turn/steer") {
-    reply(f,{commandId:p.commandId,status:"accepted",turnId});
-    notify("item/started",{turnId,item:{kind:"userMessage",commandId:p.commandId,steered:true,itemId:"steer",revision:1,status:"completed",text:p.input[0].text}});
-    notify("turn/completed",{turnId,terminal:"completed"});
+    state.steerReceived?.resolve();
+    const finish = () => {
+      if (state.steerMode === "fatal") {
+        frames.push({jsonrpc:"2.0",id:f.id,error:{code:-32000,message:"Fixture policy refusal",data:{kind:"providerError",httpStatus:403,retryable:false}}});
+      } else if (state.steerMode === "refused") {
+        state.events.push("steer-refused");
+        frames.push({jsonrpc:"2.0",id:f.id,error:{code:-32001,message:"Fixture refused",data:{kind:"overloaded",retryable:true}}});
+      } else if (state.steerMode === "eof") {
+        frames.end();
+      } else {
+        state.events.push("steer-ack");
+        reply(f,{commandId:p.commandId,status:"accepted",turnId:state.steerMode === "wrong-turn" ? "foreign" : turnId});
+        notify("item/started",{turnId,item:{kind:"userMessage",commandId:p.commandId,steered:true,itemId:"steer",revision:1,status:"completed",text:p.input[0].text}});
+      }
+    };
+    if (state.steerGate) void state.steerGate.promise.then(finish);
+    else finish();
    }
    else if(f.method==="turn/start"){
     turnId=p.commandId;
@@ -78,6 +92,11 @@ async function fixture(mode="parallel", clientBuild?:string) {
     }
     reply(f,{commandId:p.commandId,status:"accepted",disposition:"started",turnId,startedNewTurn:true});
     notify("turn/started",{turnId,commandId:p.commandId});started.resolve();
+    if (["refused", "not-written"].includes(state.steerMode) && state.commands.filter((c:any)=>c.method==="turn/start").length===2) {
+      state.events.push("fallback-start");
+      notify("turn/completed",{turnId,terminal:"completed"});
+      return;
+    }
     if(mode==="death")queueMicrotask(()=>host.hostExited({kind:"transportEof"}));
     else if(mode.startsWith("retry"))queueMicrotask(()=>{
      // Optional open-vocabulary members are absent, not `undefined`, in an old log.
@@ -92,12 +111,12 @@ async function fixture(mode="parallel", clientBuild?:string) {
      notify("item/delta",{turnId,itemId:"text",field:"text",delta:"Partial truthful text"});
      if(state.commands.filter((x:any)=>x.method==="turn/start").length>1)notify("turn/completed",{turnId,terminal:"completed"});
     }
-    else if(["parallel","concurrent","tool","approval","no-batch","lost-boundary","tool-errors","next-batch","vendor-tools"].includes(mode))void (async()=>{
+    else if(["parallel","concurrent","tool","approval","no-batch","sequential-steer","lost-boundary","tool-errors","next-batch","vendor-tools"].includes(mode))void (async()=>{
      if(mode==="approval"){approval.resolve();await release.promise;if(options.signal.aborted)return;}
-     const names=mode==="tool-errors"?["a","b","c","d"]:["parallel","concurrent","next-batch","vendor-tools"].includes(mode)?["a","b"]:["a"];
+     const names=mode==="tool-errors"?["a","b","c","d"]:["parallel","concurrent","sequential-steer","next-batch","vendor-tools"].includes(mode)?["a","b"]:["a"];
      const consumed=new Map(names.map(id=>[id,deferred()]));
      const commit=(ids=names)=>frames.push({jsonrpc:"2.0",method:"log/record",params:{subscriptionId:1,record:{schema_version:1,payload_schema_version:1,causation_id:null,durability:"ephemeral",id:`commit-${ids.join("-")}`,payload_type:"run.event",record_type:"event",recorded_at:0,sequence:1,stream:{kind:"session.live",id:"server-session"},payload:{kind:"run",run_id:turnId,event:{kind:"assistant_tool_calls_committed",tool_calls:ids.map(id=>({call_id:id,name:"mcp__pi__lookup",args:JSON.stringify({key:id})}))}}}}});
-     if(mode!=="concurrent"&&mode!=="no-batch"&&mode!=="lost-boundary")commit(mode==="next-batch"?["a"]:names);
+     if(!["concurrent","no-batch","sequential-steer","lost-boundary"].includes(mode))commit(mode==="next-batch"?["a"]:names);
      if(mode==="vendor-tools") {
       notify("turn/modelRetryScheduled",{...vendorRetry.retry.params,sessionId:"fixture",turnId});
       commit(); // Recommit while Pi still owns this batch.
@@ -107,14 +126,21 @@ async function fixture(mode="parallel", clientBuild?:string) {
      createInterface({input:child.stdout}).on("line",line=>{
       const f=JSON.parse(line);if(!f.result)return;
       state.events.push(`receipt-${f.id}`);
+      if (state.requireSteerBeforeFirstReceipt && f.id === "a" && !state.events.includes("steer-ack")) state.backgroundNext = true;
       state.mcpResults??=[];state.mcpResults.push(f.result);
+      state.mcpReply?.resolve(f.result);
+      if (state.mcpFailureProof && f.result.isError) return; // Observe a broker failure without inventing a native terminal.
       const text=f.result.content[0].text;
       const item=f.result.isError ? {...realErrors.frames[0].frame.params.item,tool:"mcp__pi__lookup",args:JSON.stringify({key:f.id}),callId:f.id,itemId:f.id,turnId,failureReason:text,visibleOutput:`tool failed: ${text}`} : {kind:"toolCall",tool:"mcp__pi__lookup",callId:f.id,itemId:f.id,revision:2,status:"completed",visibleOutput:state.capturedOutput??text};
-      notify("item/completed",{turnId,item:state.mutateReceipt?.(item)??item});
+      if (state.backgroundNext && f.id === "b") {
+        const background = {background:true, backgroundInitiator:"timeout", backgroundStatus:{state:"backgrounded",detail:"must not enter ledger"}};
+        notify("item/updated",{turnId,item:{...item,...background,status:"inProgress"}});
+        notify("item/completed",{turnId,item:{...item,...background,visibleOutput:"Tool call continues in the background."}});
+      } else notify("item/completed",{turnId,item:state.mutateReceipt?.(item)??item});
       state.pending.push(f.id);consumed.get(f.id)!.resolve();
       if(state.pending.length===names.length){
        if(mode==="vendor-tools")commit(); // Recommit again after verified receipts.
-       receipts.resolve();if(!state.steering)notify("turn/completed",{turnId,terminal:"completed"});
+       receipts.resolve();notify("turn/completed",{turnId,terminal:state.terminalAfterReceipts ?? "completed"});
       }
      });
      for(const id of names){
@@ -139,13 +165,20 @@ async function fixture(mode="parallel", clientBuild?:string) {
     })().catch(error=>host.fence(String(error)));
    }
   },close(){frames.end();}});
+  const command = connection.command.bind(connection);
+  connection.command = (method, params, options) => {
+    if(method==="turn/steer" && state.steerMode==="closed-connection") return connection.close().then(()=>command(method,params,options));
+    if(method==="turn/steer" && state.steerMode==="not-written") return Promise.reject(new ProtocolError("connection is closed"));
+    return command(method,params,options);
+  };
   const original=options.onEvent;
-  host=new MuseHost(connection,{sessionDurability:"ephemeral",grantedCapabilities:["sessionMcp","rawLog"]} as any,{...options,clientBuild,onEvent:(e:any)=>{state.events.push(e.kind);original(e);if(e.kind==="terminal")state.terminalSeen?.resolve();if(e.kind==="fenced" || e.kind==="frame"&&["turn/retryScheduled","turn/modelRetryScheduled"].includes(e.frame.method))state.retrySeen?.resolve();if(e.kind==="frame"&&e.frame.method==="item/delta")textSeen.resolve();}},async()=>{
+  host=new MuseHost(connection,{sessionDurability:"ephemeral",grantedCapabilities:["sessionMcp","rawLog"]} as any,{...options,clientBuild,catalogueEfforts:state.catalogueEfforts,onEvent:(e:any)=>{state.events.push(e.kind);original(e);if(e.kind==="terminal")state.terminalSeen?.resolve();if(e.kind==="fenced" || e.kind==="frame"&&["turn/retryScheduled","turn/modelRetryScheduled"].includes(e.frame.method))state.retrySeen?.resolve();if(e.kind==="frame"&&e.frame.method==="item/delta")textSeen.resolve();}},async()=>{
    for(const c of state.children){const exit=new Promise(r=>c.once("exit",r));c.stdin.end();if(c.exitCode===null)await exit;}
    await connection.close();closed.resolve();
   });
   const record=host.ledger.record.bind(host.ledger);state.ledgerRecords=[];
-  vi.spyOn(host.ledger,"record").mockImplementation((type:any,fields:any)=>{state.ledgerRecords.push({type,...fields});record(type,fields);});
+  vi.spyOn(host.ledger,"record").mockImplementation((type:any,fields:any)=>{state.onLedger?.(type);state.ledgerRecords.push({type,...fields});record(type,fields);});
+  state.submissions=vi.spyOn(host,"submitInput"); // Call through to the real SDK/host.
   state.host=host;state.send=(method:string,p:any)=>notify(method,{turnId,...p});
   return host.open();
  }});
@@ -156,12 +189,14 @@ async function fixture(mode="parallel", clientBuild?:string) {
  vi.spyOn(core,"createMcpBridge").mockImplementation(options=>{
   const bridge=realBridge({...options,onInvocation(inv){state.events.push(`invoke-${(inv.metadata as any)?.callId}`);firstCall.resolve();options.onInvocation(inv);}});
   state.bridgeReceipts=bridge.receipts;
+  const journalResult=bridge.journalResult;
+  bridge.journalResult=(r:any)=>{state.events.push(`handoff-${r.arguments.key}`);journalResult(r);};
   return bridge;
  });
- provider.setSessionManager({getSessionId:()=>`tool-lifecycle-${mode}`,getSessionFile:()=>"fixture.jsonl",getBranch:()=>state.entries});
+ provider.setSessionManager({getSessionId:()=>`tool-lifecycle-${mode}`,getSessionFile:()=>"fixture.jsonl",getBranch:()=>state.entries},true,undefined,undefined,(message:string)=>state.notices.push(message));
  state.provider=provider;state.context=(messages:any[])=>({messages,tools});
  state.result=(call:any)=>({role:"toolResult",toolCallId:call.id,toolName:call.name,content:[{type:"text",text:`Pi-${call.arguments.key}`}],isError:false,timestamp:2});
- dispose=async()=>{release.resolve();state.beforeMcp?.resolve();await provider.retireAll();};
+ dispose=async()=>{release.resolve();state.beforeMcp?.resolve();state.readGate?.resolve();await provider.retireAll();state.steerGate?.resolve();};
  return state;
 }
 
@@ -176,7 +211,241 @@ async function native(f:any, execute?:any, beforeToolCall?:any){
  return agent;
 }
 
+async function withSteer(f:any, signal?:AbortSignal, options:Record<string,unknown>={}, selection=model) {
+ const first=await f.provider.streamViaMuse(selection,f.context([user]),options).result();
+ expect(first.stopReason,first.errorMessage).toBe("toolUse");
+ const call=first.content.find((x:any)=>x.type==="toolCall"),result=f.result(call);
+ f.entries.push({type:"message",id:"steered-first-result",message:result});
+ const history=[user,first,result,{role:"user",content:"ordered first steer",timestamp:3}];
+ const run=f.provider.streamViaMuse(selection,f.context(history),{...options,signal}).result();
+ return {history,run};
+}
+const eventLoopBoundary=()=>new Promise<void>(resolve=>setImmediate(resolve));
+
 describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
+ it("steer regression: a throw draining a readback-buffered terminal fails the turn",async()=>{
+  const f=await fixture("no-batch");f.steerMode="refused";
+  f.readEntered=deferred();f.terminalSeen=deferred();f.readGate=deferred();f.stored="Pi-a";
+  f.mutateReceipt=(item:any)=>({...item,truncated:true,visibleOutput:"Pi-",outputRef:{id:"output",availability:"available",byteLen:4}});
+  const {run}=await withSteer(f);
+  await f.readEntered.promise;await f.terminalSeen.promise;
+  // The next episode_start belongs to the buffered terminal's fallback.
+  f.onLedger=(type:string)=>{if(type==="episode_start"){f.onLedger=undefined;throw new Error("fixture buffered terminal failure");}};
+  let final:any;void run.then((r:any)=>{final=r;});
+  f.readGate.resolve();
+  await eventLoopBoundary();
+  expect(final,"receipt drain left Pi's result pending").toMatchObject({stopReason:"error",errorMessage:expect.stringContaining("fixture buffered terminal failure")});
+ });
+ it("steer regression: invalid additional steer is refused before receipt or queued notice",async()=>{
+  const f=await fixture("sequential-steer");f.steerMode="refused";
+  const {history,run}=await withSteer(f);
+  const second=await run;expect(second.stopReason).toBe("toolUse");
+  const result=f.result(second.content.find((p:any)=>p.type==="toolCall"));
+  f.entries.push({type:"message",id:"invalid-steer-journal",message:result});
+  f.readEntered=deferred();f.readGate=deferred();f.stored="Pi-b";
+  f.mutateReceipt=(item:any)=>({...item,truncated:true,visibleOutput:"Pi-",outputRef:{id:"output",availability:"available",byteLen:4}});
+  const terminal=f.provider.streamViaMuse(model,f.context([...history,second,result,{role:"user",content:[],timestamp:5}])).result();
+  const checkpoint=await Promise.race([terminal,f.readEntered.promise.then(()=>"receipt crossed")]);
+  expect(checkpoint).toMatchObject({stopReason:"error",errorMessage:expect.stringContaining("Muse requires nonempty user content")});
+  expect(f.events).not.toContain("handoff-b");
+  expect(f.notices.some((n:string)=>n.includes("additional steer"))).toBe(false);
+ });
+ it("steer regression: a throw inside the MCP invocation settles Pi before the broker error",async()=>{
+  const f=await fixture();f.beforeMcp=deferred();f.decisionReached=deferred();f.mcpReply=deferred();f.mcpFailureProof=true;
+  let invalidated=false;
+  const options={assertCatalogueReady:()=>{if(invalidated)throw new Error("fixture catalogue invalidated at invocation");}};
+  const first=await f.provider.streamViaMuse(model,f.context([user]),options).result();expect(first.stopReason).toBe("toolUse");
+  const results=first.content.filter((p:any)=>p.type==="toolCall").map(f.result);
+  f.entries=results.map((message:any,i:number)=>({type:"message",id:`invocation-result-${i}`,message}));
+  const terminal=f.provider.streamViaMuse(model,f.context([user,first,...results]),options).result();
+  await f.decisionReached.promise;
+  invalidated=true;f.beforeMcp.resolve();
+  const checkpoint=await Promise.race([terminal,f.mcpReply.promise.then((reply:any)=>({onlyBrokerReply:reply.isError}))]);
+  expect(checkpoint).toMatchObject({stopReason:"error",errorMessage:"fixture catalogue invalidated at invocation"});
+  // The throw must still reach the broker, which fences and answers Muse.
+  expect(await f.mcpReply.promise).toMatchObject({isError:true,content:[{type:"text",text:"Pi failed to surface invocation; outcome unknown"}]});
+ });
+ it("steer regression: fallback preserves requested effort and limits and rotates its ledger episode",async()=>{
+  const f=await fixture("no-batch");f.steerMode="refused";f.catalogueEfforts=["low","medium","high","max"];
+  const root=await mkdtemp(join(tmpdir(),"muse-steer-ledger-"));const ledger=join(root,"requests.jsonl");
+  vi.stubEnv("PI_MUSE_TETHER_LEDGER_PATH",ledger);vi.stubEnv("PI_MUSE_TETHER_LEDGER_ORIGIN","test");
+  const {run}=await withSteer(f,undefined,{reasoning:"high",maxTokens:2000},{...model,contextWindow:32000,maxTokens:4000,input:["text"]});
+  expect((await run).stopReason).toBe("stop");
+  expect(f.commands.filter((c:any)=>c.method==="turn/start").map((c:any)=>c.params.reasoningEffort)).toEqual(["high","high"]);
+  expect(f.submissions.mock.calls[1].slice(1)).toEqual(["high",{contextWindow:32000,maxTokens:4000,requestedOutput:2000,hasImages:false}]);
+  const {flushMuseLedger}=await import("../src/request-ledger.js");await flushMuseLedger();
+  const rows=readFileSync(ledger,"utf8").trim().split("\n").map(line=>JSON.parse(line));
+  const admitted=rows.filter(r=>r.type==="turn_admitted");
+  expect(admitted).toHaveLength(2);
+  for(const row of admitted) expect(row).toMatchObject({requestedEffort:"high",submittedEffort:"high",effortResolution:"explicit"});
+  const i=rows.findIndex(r=>r.type==="episode_start"&&r.episodeId===admitted[1].episodeId);
+  expect(i).toBeGreaterThan(0);
+  expect(rows[i-1]).toMatchObject({type:"episode_end",triggerMode:"handoff"});
+  expect(rows[i]).toMatchObject({type:"episode_start",triggerMode:"turn"});
+  expect(admitted[1].episodeId).not.toBe(rows[i-1].episodeId);
+  expect(admitted[1].episodeId).not.toBe(admitted[0].episodeId);
+ });
+ it("steer contract: after-result steer precedes receipts and the next call stays in foreground",async()=>{
+  const f=await fixture("sequential-steer");f.requireSteerBeforeFirstReceipt=true;
+  const {history,run}=await withSteer(f);
+  const second=await run;
+  expect(second.stopReason,second.errorMessage).toBe("toolUse");
+  expect(f.events.indexOf("steer-ack")).toBeLessThan(f.events.indexOf("handoff-a"));
+  const call=second.content.find((p:any)=>p.type==="toolCall"),result=f.result(call);
+  f.entries.push({type:"message",id:"steered-second-result",message:result});
+  const final=await f.provider.streamViaMuse(model,f.context([...history,second,result])).result();
+  expect(final.stopReason,final.errorMessage).toBe("stop");
+  expect(f.pending).toEqual(["a","b"]);
+  expect(f.ledgerRecords.some((r:any)=>r.type==="dedicated_mcp_call_background")).toBe(false);
+ });
+ it("steer contract: delayed steer acknowledgement gates every MCP handoff",async()=>{
+  const f=await fixture("no-batch");f.steerGate=deferred();f.steerReceived=deferred();
+  const {run}=await withSteer(f);
+  try {
+   await f.steerReceived.promise;
+   await eventLoopBoundary();
+   expect(f.events).not.toContain("handoff-a");
+  } finally {f.steerGate.resolve();}
+  expect((await run).stopReason).toBe("stop");
+  expect(f.events.indexOf("steer-ack")).toBeLessThan(f.events.indexOf("handoff-a"));
+ });
+ it("steer contract: refused steer releases receipts, then sends one ordered fallback",async()=>{
+  const f=await fixture("next-batch");f.steerMode="refused";f.steerReceived=deferred();
+  const {history,run}=await withSteer(f);
+  const second=await run;
+  expect(second.stopReason,second.errorMessage).toBe("toolUse");
+  expect(f.events).toContain("handoff-a");
+  const call=second.content.find((p:any)=>p.type==="toolCall"),result=f.result(call);
+  f.entries.push({type:"message",id:"fallback-second-result",message:result});
+  const final=await f.provider.streamViaMuse(model,f.context([...history,second,result,
+    {role:"user",content:"ordered second steer",timestamp:4}])).result();
+  expect(final.stopReason,final.errorMessage).toBe("stop");
+  expect(f.pending).toEqual(["a","b"]);
+  expect(f.commands.filter((c:any)=>c.method==="turn/steer")).toHaveLength(1);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start").map((c:any)=>c.params.input[0].text)).toEqual([
+    expect.stringContaining("Synthetic tool request"),"ordered first steer\nordered second steer",
+  ]);
+  expect(f.events.lastIndexOf("receipt-b")).toBeLessThan(f.events.indexOf("fallback-start"));
+  expect(f.notices).toEqual([expect.stringContaining("next turn after the current step"),expect.stringContaining("additional steer")]);
+ });
+ it("steer contract: a provably unwritten steer uses fallback, not unknown",async()=>{
+  const f=await fixture("no-batch");f.steerMode="not-written";
+  const {run}=await withSteer(f);
+  expect((await run).stopReason).toBe("stop");
+  expect(f.pending).toEqual(["a"]);
+  expect(f.commands.filter((c:any)=>c.method==="turn/steer")).toHaveLength(0);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(2);
+  expect(f.ledgerRecords.some((r:any)=>r.type==="steer_outcome_unknown")).toBe(false);
+ });
+ it("steer teardown: a failed exit and retirement ledger still fence and settle Pi",async()=>{
+  const f=await fixture("stream");
+  const terminal=f.provider.streamViaMuse(model,f.context([user])).result();await f.textSeen.promise;
+  f.onLedger=(type:string)=>{if(["process_exit","retire","episode_end","turn_retired"].includes(type))throw new Error("fixture failed exit ledger write");};
+  f.host.hostExited({kind:"transportEof"});
+  expect(await terminal).toMatchObject({stopReason:"error",errorMessage:expect.stringContaining("Muse host died")});
+  await f.closed.promise;
+ });
+ it("steer teardown: abort reports unknown and settles despite a stopped-steer ledger failure",async()=>{
+  const f=await fixture("no-batch"),abort=new AbortController();f.steerReceived=deferred();f.steerGate=deferred();
+  const {run}=await withSteer(f,abort.signal);
+  await f.steerReceived.promise;
+  f.onLedger=(type:string)=>{if(type==="steer_outcome_unknown")throw new Error("fixture failed steer ledger write");};
+  abort.abort();
+  expect((await run).stopReason).toBe("aborted");await f.closed.promise;
+  expect(f.notices).toEqual([expect.stringContaining("may not have been seen")]);
+ });
+ it("steer contract: real SDK closed before write reports the unsent steer without a queued notice",async()=>{
+  const f=await fixture("no-batch");f.steerMode="closed-connection";
+  const {run}=await withSteer(f);
+  expect((await run).stopReason).toBe("error");
+  expect(f.events).toContain("handoff-a");
+  expect(f.commands.filter((c:any)=>c.method==="turn/steer")).toHaveLength(0);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  expect(f.ledgerRecords.some((r:any)=>r.type==="steer_outcome_unknown")).toBe(false);
+  expect(f.notices).toEqual([expect.stringContaining("stopped before the held steer could be delivered")]);
+ });
+ it("steer contract: an already-deferred steer waits for timed-out handoff setup before fallback",async()=>{
+  const f=await fixture("sequential-steer");f.steerMode="refused";f.terminalSeen=deferred();
+  const {history,run}=await withSteer(f);
+  const second=await run;expect(second.stopReason).toBe("toolUse");
+  const result=f.result(second.content.find((p:any)=>p.type==="toolCall"));
+  f.entries.push({type:"message",id:"timed-out-journal",message:result});
+  f.send("item/completed",{item:{kind:"toolCall",tool:"mcp__pi__lookup",callId:"b",itemId:"b",revision:2,status:"timedOut"}});
+  f.send("turn/completed",{terminal:"completed"});await f.terminalSeen.promise;
+  f.onLedger=(type:string)=>{if(type==="tool_native_timeout_consumed")f.events.push("timeout-handoff-accounted");};
+  const final=await f.provider.streamViaMuse(model,f.context([...history,second,result,
+    {role:"user",content:"ordered second steer",timestamp:5}])).result();
+  expect(final.stopReason,final.errorMessage).toBe("stop");
+  expect(f.events.filter((e:string)=>["timeout-handoff-accounted","fallback-start"].includes(e))).toEqual(["timeout-handoff-accounted","fallback-start"]);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start").at(-1).params.input[0].text).toBe("ordered first steer\nordered second steer");
+ });
+ it("steer contract: absent background markers do not fence a real receipt",async()=>{
+  const f=await fixture("no-batch");
+  f.mutateReceipt=(item:any)=>({...item,background:false,releaseCause:null,backgroundStatus:null,backgroundInitiator:null});
+  const {run}=await withSteer(f);
+  expect((await run).stopReason).toBe("stop");
+  expect(f.pending).toEqual(["a"]);
+ });
+ it("steer contract: fatal typed refusal attempts the receipt, reports known refusal and forbids fallback spend",async()=>{
+  const f=await fixture("no-batch");f.steerMode="fatal";
+  const {run}=await withSteer(f);
+  expect((await run).stopReason).toBe("error");
+  expect(f.events).toContain("handoff-a");
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  expect(f.ledgerRecords.some((r:any)=>r.type==="steer_outcome_unknown")).toBe(false);
+  expect(f.notices).toEqual([expect.stringContaining("stopped before the held steer could be delivered")]);
+ });
+ it.each(["eof","wrong-turn"])("steer contract: unknown steer (%s) is reported and never resent",async steerMode=>{
+  const f=await fixture("no-batch");f.steerMode=steerMode;
+  const {run}=await withSteer(f);
+  const final=await run;
+  expect(final.stopReason,final.errorMessage).toBe(steerMode==="eof" ? "error" : "stop");
+  expect(f.events.filter((e:string)=>e==="handoff-a")).toHaveLength(1);
+  const steers=f.commands.filter((c:any)=>c.method==="turn/steer");
+  expect(steers).toHaveLength(1);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  expect(f.ledgerRecords.filter((r:any)=>r.type==="steer_outcome_unknown")).toEqual([
+    expect.objectContaining({commandId:steers[0].params.commandId,turnId:steers[0].params.expectedTurnId}),
+  ]);
+  expect(f.notices).toEqual([expect.stringContaining("may not have been seen; it will not be resent")]);
+ });
+ it("steer contract: abort reports the steer waiting on admission",async()=>{
+  const f=await fixture("tool"),abort=new AbortController();f.steerReceived=deferred();f.steerGate=deferred();
+  const {run}=await withSteer(f,abort.signal);
+  await f.steerReceived.promise;
+  abort.abort();
+  expect((await run).stopReason).toBe("aborted");await f.closed.promise;
+  expect(f.commands.filter((c:any)=>c.method==="turn/steer")).toHaveLength(1);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  expect(f.notices).toEqual([expect.stringContaining("may not have been seen; it will not be resent")]);
+  expect(f.ledgerRecords.filter((r:any)=>r.type==="steer_outcome_unknown")).toHaveLength(1);
+ });
+ it("steer contract: a native error reports a refused steer rather than dropping it",async()=>{
+  const f=await fixture("tool");f.steerMode="refused";f.terminalAfterReceipts="failed";
+  const {run}=await withSteer(f);
+  expect((await run).stopReason).toBe("error");
+  expect(f.pending).toEqual(["a"]);
+  expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
+  expect(f.notices.at(-1)).toContain("stopped before the held steer could be delivered");
+ });
+ it.each(["placeholder","metadata","update"])("steer contract: fences a backgrounded receipt (%s) even when bytes match Pi",async mode=>{
+  const f=await fixture("tool");
+  const first=await f.provider.streamViaMuse(model,f.context([user])).result();
+  const call=first.content.find((p:any)=>p.type==="toolCall"),result=f.result(call);
+  if(mode==="placeholder") result.content[0].text="Tool call continues in the background.";
+  if(mode==="metadata") f.mutateReceipt=(item:any)=>({...item,releaseCause:"fixture-release"});
+  if(mode==="update") f.send("item/updated",{item:{kind:"toolCall",tool:"mcp__pi__lookup",callId:"a",itemId:"a",revision:2,status:"inProgress",
+    background:true,backgroundStatus:{state:"backgrounded",detail:"must not enter ledger"},backgroundInitiator:"timeout"}});
+  f.entries.push({type:"message",id:"background-result",message:result});
+  const final=await f.provider.streamViaMuse(model,f.context([user,first,result])).result();
+  expect(final.stopReason,final.errorMessage).toBe("error");
+  expect(final.errorMessage).toContain("backgrounded Pi tool call");
+  expect(f.bridgeReceipts().some((r:any)=>r.states.includes("content_verified"))).toBe(false);
+  if(mode==="update") expect(f.ledgerRecords.filter((r:any)=>r.type==="dedicated_mcp_call_background")).toEqual([
+    expect.objectContaining({itemId:"a",tool:"mcp__pi__lookup",backgroundStatus:"backgrounded",backgroundInitiator:"timeout",monotonicNs:expect.any(String)}),
+  ]);
+  expect(JSON.stringify(f.ledgerRecords)).not.toContain("must not enter ledger");
+ });
  it.each([false,true])("holds official approvals until the complete Pi batch is journaled, then sequential MCP answers exactly once (error=%s)",async error=>{
   const f=await fixture(),entered=deferred(),release=f.release;
   const agent=await native(f,async(_id:string,args:any)=>{
@@ -231,8 +500,8 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   expect(f.commands.some((c:any)=>c.method==="approval/decide" && c.params.choiceId==="allow_once")).toBe(false);
   expect(f.events.some((e:any)=>String(e).startsWith("invoke-"))).toBe(false);
  });
- it("Pi steering stays queued behind held approvals and verified sequential receipts",async()=>{
-  const f=await fixture(),entered=deferred(),release=f.release;f.steering=true;
+ it("Pi steering stays queued until the tool batch is journaled, then precedes the receipts",async()=>{
+  const f=await fixture(),entered=deferred(),release=f.release;
   const agent=await native(f,async(_id:string,args:any)=>{f.toolRuns.push(args.key);if(f.toolRuns.length===2)entered.resolve();await release.promise;return {content:[{type:"text",text:`Pi-${args.key}`}],details:{}};});
   const run=agent.prompt(user as any);await entered.promise;await f.held.promise;agent.steer({role:"user",content:"steer after results",timestamp:3} as any);
   expect(f.commands.some((c:any)=>c.method==="turn/steer")).toBe(false);
@@ -557,8 +826,8 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
    expect(f.commands.filter((x:any)=>x.method==="turn/start")).toHaveLength(1);
   });
  }
- it("native Pi steering during a tool attaches its result then steers the active turn",async()=>{
-  const f=await fixture();f.steering=true;const entered=deferred(),release=deferred();
+ it("native Pi steering during a tool is acknowledged before the journaled result crosses MCP",async()=>{
+  const f=await fixture();const entered=deferred(),release=deferred();
   const agent=await native(f,async(_id:string,args:any)=>{entered.resolve();await release.promise;f.toolRuns.push(args.key);return {content:[{type:"text",text:`Pi-${args.key}`}],details:{}};}),run=agent.prompt(user as any);
   await entered.promise;agent.steer({role:"user",content:"Tool-time steer",timestamp:3} as any);release.resolve();await run;
   expect(f.toolRuns.sort()).toEqual(["a","b"]);
@@ -611,7 +880,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   expect(f.commands.filter((c:any)=>c.method==="turn/start")).toHaveLength(1);
   expect(f.commands.filter((c:any)=>c.method==="turn/steer")).toHaveLength(0);
  });
- it('fails loudly when the native turn ends before extra Pi user context can be steered; never drops it as success',async()=>{
+ it('waits for asynchronous receipt verification after steer admission, even if the native terminal has arrived',async()=>{
   const f=await fixture('tool');f.stored='Pi-a';f.readGate=deferred();f.readEntered=deferred();f.terminalSeen=deferred();
   f.mutateReceipt=(item:any)=>({...item,truncated:true,visibleOutput:'Pi-',outputRef:{id:'output',availability:'available',byteLen:4}});
   const first=await f.provider.streamViaMuse(model,f.context([user])).result();
@@ -621,12 +890,10 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   const running=f.provider.streamViaMuse(model,context).result();
   await f.readEntered.promise;await f.terminalSeen.promise;f.readGate.resolve();
   const final=await running;
-  expect(final.stopReason).toBe('error');expect(final.errorMessage).toContain('steering target completed; no resubmit');
+  expect(final.stopReason,final.errorMessage).toBe('stop');
   expect(f.pending).toEqual(['a']);
+  expect(f.events.indexOf('steer-ack')).toBeLessThan(f.events.indexOf('receipt-a'));
   expect(f.commands.filter((c:any)=>c.method==='turn/start')).toHaveLength(1);
-  const retry=await f.provider.streamViaMuse(model,context).result();
-  expect(retry.stopReason).toBe('error');expect(retry.errorMessage).toContain('no automatic resubmit');
-  expect(f.opens).toBe(1);
  });
  it("preserves typed image steering after journaled tool results across the merged SDK seam",async()=>{
   const f=await fixture("tool");f.steering=true;
@@ -640,7 +907,7 @@ describe("real SDK + real MCP broker on supplied fixtures, offline",()=>{
   expect(commands[0].params.input).toEqual([{type:"text",text:"Inspect this image"},{type:"image",base64Data:"aW1hZ2U=",mediaType:"image/png"}]);
   expect(f.events.indexOf("receipt-a")).toBeLessThan(f.events.lastIndexOf("terminal"));
  });
- it("attaches journaled tool results before genuine steering, never steers the result",async()=>{
+ it("admits genuine steering before delivering journaled tool results, never steers the result",async()=>{
   const f=await fixture("tool");f.steering=true;
   const first=await f.provider.streamViaMuse(model,f.context([user])).result();const call=first.content.find((x:any)=>x.type==="toolCall"),result=f.result(call);
   f.entries=[{type:"message",id:"journal",message:result}];

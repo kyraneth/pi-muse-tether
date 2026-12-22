@@ -11,6 +11,7 @@ import type { ErrorFact, Retry } from "pi-tether-core/allowance";
 import { retryCause } from "./retry-status.js";
 import { MuseLedger } from "./request-ledger.js";
 import { guardMuseConnection } from "./msp-send.js";
+import { hasToolBackground } from "./tool-result-receipt.js";
 import type { TurnInputPart } from "./wire-types.js";
 import { NATIVE_SEARCH_TOOL, nativeSearchRefusal, strictMuse, searchQuery, searchSources, type NativeSearchEntry } from "./native-search.js";
 import { homedir } from "node:os";
@@ -21,7 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isAbsolute, join } from "node:path";
 import { createVendorRoot, vendorProcessEnv, seedVendorCatalogue, writePromptSettings, privateWorkspace, promptSettings, museToolset, discoverSkillsOff, linkHostLogin, assertLoginSafe, type SkillsOff } from "./settings.ts";
 import {
-  Connection, DiscardedSessions, MspError, Session, readSessionDurability,
+  Connection, DiscardedSessions, MspError, ProtocolError, Session, readSessionDurability,
   spawnMspConnection,
   type ApprovalHandler, type ExitClassification, type SessionFoldView,
   type SessionOptions, type SpawnMspConnectionOptions, type ViewEvent,
@@ -50,7 +51,7 @@ export type MuseHostEvent =
   | { kind: "frame"; frame: MuseFrame }
   | { kind: "terminal"; turnId: string; status: "completed" | "cancelled" | "failed"; frame: MuseFrame; lastRetryHttpStatus?: number; lastRetryCause?: string }
   | { kind: "admission-refused"; httpStatus?: number }
-  | { kind: "fenced"; reason: string }
+  | { kind: "fenced"; reason: string; transportLost?: true }
   | { kind: "degraded"; feature: "rawLog"; reason: string }
   | { kind: "tool-batch"; calls: Array<{callId:string;name:string;args:Record<string,unknown>}> }
   | { kind: "native-search"; entry: NativeSearchEntry }
@@ -267,6 +268,11 @@ function privatePiMcp(options: MuseHostOptions) {
 }
 
 /** Deliberately hides submit/replay/pending mutators from the driver-facing type. */
+export type SteerIdentity = { commandId: string; turnId: string };
+export type SteerOutcome =
+  | { status: "accepted" | "unknown"; identity: SteerIdentity }
+  | { status: "refused"; identity?: SteerIdentity; applyFatalRefusal?: () => void };
+
 type Submission = { commandId: string; turnId?: string; terminal: boolean; started: boolean; preIdentity?: MuseFrame[];
   admit?: () => void; refuse?: (error: Error) => void;
   searches?: Map<string, {itemId: string; query: string | null; completed: boolean}> };
@@ -342,8 +348,13 @@ export class MuseHost {
     connection.onServerRequest(async (request) => {
       if (request.method === "approval/request" || request.method === "userInput/request") {
         // Do not await session lookup, Session.apply().io or approval/decide.
-        this.receive({ method: request.method === "userInput/request" ? "userInput/requested" : request.method,
-          params: request.params });
+        try {
+          this.receive({ method: request.method === "userInput/request" ? "userInput/requested" : request.method,
+            params: request.params });
+        } catch (error) {
+          this.fence("Muse server request handler failed");
+          throw error;
+        }
         return {};
       }
       throw new MspError({ code: -32601, message: `method not found: ${request.method}`,
@@ -621,6 +632,20 @@ export class MuseHost {
     }
     if (this.#reason && frame.method !== "turn/completed") return;
     const item = params.item as Record<string, unknown> | undefined;
+    if (method === "item/updated" && item?.kind === "toolCall" &&
+        typeof item.tool === "string" && this.#tools.has(item.tool) && hasToolBackground(item)) {
+      const status = item.backgroundStatus as { state?: unknown; status?: unknown; kind?: unknown } | undefined;
+      const label = (v: unknown) => typeof v === "string" ? v : null;
+      // Use the dedicated-home ledger shape; never record the result body.
+      this.ledger.record("dedicated_mcp_call_background", {
+        event: method, itemId: label(item.itemId), tool: item.tool,
+        releaseCause: label(item.releaseCause),
+        backgroundStatus: label(status?.state ?? status?.status ?? status?.kind ?? status),
+        background: typeof item.background === "boolean" ? item.background : null,
+        backgroundInitiator: label(item.backgroundInitiator), turnId: label(params.turnId ?? item.turnId),
+        monotonicNs: process.hrtime.bigint().toString(),
+      });
+    }
     const nativeSearch = this.#options.nativeSearch && !this.#stage && item?.kind === "toolCall" && item.tool === NATIVE_SEARCH_TOOL;
     if (this.#options.nativeSearch && item?.kind === "webSearch") {
       this.fence("Muse emitted hosted search under the client-only recipe"); return;
@@ -718,7 +743,7 @@ export class MuseHost {
         };
         // Do not release a completed coding turn (and permit a new auxiliary
         // host) until refresh metadata is known safe. No credential bytes read.
-        if(this.#options.verifyLogin)void this.#options.verifyLogin().then(finish,error=>this.fence(String(error?.message??error)));
+        if(this.#options.verifyLogin)void this.#options.verifyLogin().then(finish).catch(error=>this.fence(String(error?.message??error)));
         else finish();
       }
     } catch { this.fence("Muse fold refused frame"); }
@@ -940,54 +965,78 @@ export class MuseHost {
   }
 
   /** Actual Pi user steering only; tool results never use this command. */
-  async steerInput(text:string | TurnInputPart[]):Promise<void> {
-    this.#assertLive();
-    const turnId=this.#submission?.turnId;
-    if(!turnId||!this.#busy||this.#submission?.terminal)throw new Error("Muse steering target completed; no resubmit");
+  async steerInput(text: string | TurnInputPart[], onSend?: (identity: SteerIdentity) => void): Promise<SteerOutcome> {
+    const turnId = this.#submission?.turnId;
+    if (!turnId || !this.#busy || this.#submission?.terminal) return { status: "refused" };
     const input = inputParts(text);
-    await this.#admitSpend(this.#lastRequestedEffort, input);
-    if(this.#submission?.turnId !== turnId || !this.#busy || this.#submission?.terminal)throw new Error("Muse steering target completed; no resubmit");
-    const commandId=this.connection.mintCommandId();this.#steers.add(commandId);
     try {
-      const ack=await this.connection.command("turn/steer",{sessionId:this.sessionId,expectedTurnId:turnId,input},{commandId,maxAttempts:1});
-      if(ack.status!=="accepted"||ack.commandId!==commandId||ack.turnId!==turnId)throw new Error("Muse steering unconfirmed; no resubmit");
-      this.#assertLive();
-    }catch(error){if(!this.#refusal(error) && !this.#closing)this.fence("Muse steering failed; no replay");throw error;}
+      await this.#admitSpend(this.#lastRequestedEffort, input);
+      this.assertSpendReady();
+    } catch { return { status: "refused" }; } // No steer was handed to the SDK.
+    if (this.#submission?.turnId !== turnId || !this.#busy || this.#submission?.terminal) return { status: "refused" };
+    const commandId = this.connection.mintCommandId();
+    const identity = { commandId, turnId };
+    this.#steers.add(commandId);
+    onSend?.(identity);
+    try {
+      // Spend was checked synchronously above. After handoff an ambiguous
+      // pipe error or EOF does not distinguish a failed write from a lost reply.
+      const ack = await this.rawConnection.command("turn/steer", { sessionId: this.sessionId, expectedTurnId: turnId, input }, { commandId, maxAttempts: 1 });
+      if (ack.status === "accepted" && ack.commandId === commandId && ack.turnId === turnId) return { status: "accepted", identity };
+    } catch (error) {
+      if (error instanceof MspError) {
+        const typedFatal = serverRequiresUpgrade(error) || policyDenial(error) || quotaDenial(error);
+        // Record the correlated refusal and release the already-admitted MCP
+        // handoff before a fatal refusal retires the bridge. No fallback spend
+        // is admitted when the vendor has restricted the route.
+        const applyFatalRefusal = !typedFatal ? undefined : () => {
+          if (!this.#refusal(error)) {
+            this.#recordQuotaRefusal(error, "submission");
+            this.fence(quotaFenceMessage(error));
+          }
+        };
+        return { status: "refused", identity, applyFatalRefusal };
+      }
+      // In pinned SDK 1.4.14 this exact local rejection occurs before
+      // transport.write. EOF and close of an in-flight request are different.
+      if (error instanceof ProtocolError && error.message === "connection is closed") return { status: "refused" };
+    }
+    return { status: "unknown", identity };
   }
 
-  fence(reason: string): void {
+  fence(reason: string, transportLost?: true): void {
     if (this.#reason) return;
     this.#reason = reason;
-    this.ledger.retire("fenced", reason.split(":")[0].slice(0, 120));
+    try { this.ledger.retire("fenced", reason.split(":")[0].slice(0, 120)); } catch { /* Fencing is not contingent on evidence writes. */ }
     this.#submission?.refuse?.(new Error(reason));
-    this.#emit({ kind: "fenced", reason });
+    this.#emit({ kind: "fenced", reason, ...(transportLost ? { transportLost } : {}) });
     void this.close().catch(() => undefined);
   }
 
   hostExited(exit: ExitClassification | { kind: "transportEof" }): void {
     // Report BOTH exit and EOF; public Session.hostExited owns idempotence.
-    this.ledger.record("process_exit",{exitKind:exit.kind});
+    try { this.ledger.record("process_exit",{exitKind:exit.kind}); } catch { /* The host still died. */ }
     if (exit.kind === "cleanShutdown" && this.#closing) return;
     const death = exit.kind === "cleanShutdown" ? { kind: "transportEof" as const } : exit;
     this.#dead = true;
-    this.#session?.hostExited(death);
-    this.fence(`Muse host died; ephemeral lineage discarded (${JSON.stringify(exit)})`);
+    try { this.#session?.hostExited(death); } catch { /* Still fence and close the transport. */ }
+    this.fence(`Muse host died; ephemeral lineage discarded (${JSON.stringify(exit)})`, true);
   }
 
   close(reason = "close"): Promise<void> {
     if (!this.#closePromise) {
       this.#closing = true;
       this.#stage?.reject(new Error("Muse closed during staged replay; no replay"));
-      this.ledger.retire(reason);
+      try { this.ledger.retire(reason); } catch { /* Teardown must still run. */ }
       const submission = this.#submission;
       submission?.refuse?.(new Error("Muse closed while awaiting queued admission; no replay"));
       if (submission && !submission.terminal && !this.#retrySafe) {
-        this.ledger.record("turn_retired", { commandId: submission.commandId, turnId: submission.turnId ?? null,
-          admission: submission.turnId ? "identified" : "unknown" });
+        try { this.ledger.record("turn_retired", { commandId: submission.commandId, turnId: submission.turnId ?? null,
+          admission: submission.turnId ? "identified" : "unknown" }); } catch { /* Teardown must still run. */ }
       }
       if (submission?.turnId && !submission.terminal && !this.#dead) {
         const { commandId, turnId } = submission;
-        this.ledger.record("turn_cancel_requested", { commandId, turnId });
+        try { this.ledger.record("turn_cancel_requested", { commandId, turnId }); } catch { /* Still attempt cancellation. */ }
         // SDK close drains already-enqueued writes before EOF on a healthy
         // peer, and owns escalation/reaping. Never await a cancel response.
         void this.rawConnection.command("turn/cancel", { sessionId: this.sessionId, turnId }, { maxAttempts: 1 })

@@ -1,6 +1,9 @@
 import { createHash } from "node:crypto";
 import type { BridgeResult } from "pi-tether-core/mcp/bridge";
 
+export const hasToolBackground = (item: Record<string, unknown>) =>
+  item.background === true || item.backgroundStatus != null || item.releaseCause != null || item.backgroundInitiator != null;
+
 /** MSP folds text chunks with LF boundaries and emits image metadata,
  * never an attestation of pixels. Keep original parts for the Pi journal. */
 export type UnverifiableImage = { partIndex: number; sha256: string; byteLen: number; mimeType: string; modelVisibility?: "omitted-error-result" };
