@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- When Pi adds tools during a turn, such as through `tool_search`, the turn now continues with the tools Muse already has instead of failing with “Muse binding changed during unfinished work”. Muse gets the new tools with your next message.
+
 ## 0.3.1
 
 - Steering a Muse-backed turn right after a tool call no longer loses the next tool's result. Before, Muse could replace it with “Tool call continues in the background.” and Pi stopped the turn. Pi now sends the steer first and hands back tool results only once Muse has answered it. Pi still never accepts that placeholder as a tool result.

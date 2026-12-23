@@ -160,6 +160,8 @@ type Binding = {
   messageHash: string;
   declarationsHash: string;
   signature: string;
+  /** Signature without tool declarations; tools may only grow mid-turn. */
+  baseSignature: string;
   park: boolean;
   reservations: Map<
     string,
@@ -915,6 +917,8 @@ function streamEffective(model: any, input: any, options: any = {}) {
       const route = museModelRoute(model.id);
       const signature = requestSignature([model.id, route?.contributorMode, context.systemPrompt, tools, mode, process.cwd(),
         ...(search ? ["native:client-web-search"] : [])]);
+      const baseSignature = requestSignature([model.id, route?.contributorMode, context.systemPrompt, mode, process.cwd(),
+        ...(search ? ["native:client-web-search"] : [])]);
       b = bindings.get(key);
       if(b?.closed){await closeBinding(b);b=undefined;}
       if (options.signal?.aborted) {
@@ -925,9 +929,21 @@ function streamEffective(model: any, input: any, options: any = {}) {
         }
         throw new Error("Request aborted");
       }
+      // Pi can declare tools mid-turn (tool_search, MCP tool list changes), but the
+      // client's toolset is fixed when its host starts. When every bound tool is
+      // unchanged, finish this turn with the bound tools; the next user request
+      // rebinds with all of them.
+      const declared = new Map(tools.map(t => [t.name, projectionHash(t)]));
+      const toolsDeferred = Boolean(b?.batch && b.manager === owningManager &&
+        b.baseSignature === baseSignature && b.declarationsHash !== declarationHash &&
+        b.tools.every(bound => declared.get(bound.name) === projectionHash(bound)));
+      if (toolsDeferred) b!.host?.ledger?.record("tools_deferred", {
+        added: tools.filter(t => !b!.tools.some(bound => bound.name === t.name)).map(t => t.name),
+        reason: "Pi declared tools mid-turn; Muse receives them on the next user request",
+      });
       if (b && (
-        b.manager !== owningManager || b.signature !== signature ||
-        b.declarationsHash !== declarationHash ||
+        b.manager !== owningManager ||
+        (!toolsDeferred && (b.signature !== signature || b.declarationsHash !== declarationHash)) ||
         !matchesPrefix(context.messages, { length: b.messages.length, hash: b.messageHash }, historyHash) ||
         (!b.batch && (context.messages.length <= b.messages.length || !context.messages.slice(b.messages.length).every((m:any)=>m.role === "user")))
       )) {
@@ -1111,7 +1127,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
         messages: structuredClone(context.messages),
         messageHash: historyHash(context.messages),
         declarationsHash: declarationHash,
-        signature,
+        signature, baseSignature,
         park: !auxiliary && parking && Boolean(manager?.getSessionFile?.()),
         reservations,
         tools,
