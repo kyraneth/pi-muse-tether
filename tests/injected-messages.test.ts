@@ -52,7 +52,7 @@ it.each(['plain','mcp-steering'])('real Pi RPC: %s keeps extension custom contex
    const receipt=events.findIndex(x=>x.kind==='mcp-result'&&x.round===round);
    const steer=events.findIndex(x=>x.kind==='host-steer'&&x.round===round);
    const terminal=events.findIndex(x=>x.kind==='host-terminal'&&x.round===round);
-   expect(receipt).toBeGreaterThan(-1);expect(steer).toBeGreaterThan(receipt);expect(terminal).toBeGreaterThan(steer);
+   expect(steer).toBeGreaterThan(-1);expect(receipt).toBeGreaterThan(steer);expect(terminal).toBeGreaterThan(receipt);
    const result=journal.findIndex(x=>x.type==='message'&&x.message?.role==='toolResult'&&x.message.content?.[0]?.text==='LOOKUP_RESULT_'+round);
    const custom=journal.findIndex(x=>x.type==='custom_message'&&x.content==='POST_TOOL_CONTEXT_'+round);
    expect(result).toBeGreaterThan(-1);expect(custom).toBeGreaterThan(result);

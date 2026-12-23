@@ -11,13 +11,13 @@ let round=0;
 export default async function(pi:any){
  const provider=createMuseProvider({promptModes:['none','replace'],promptMode:'replace',instructionMechanisms:['private-settings-fixture'],toolBatches:true,openHost:async(options:any)=>{
   await record({kind:'open'});
-  let turn=0, child:any;
+  let turn=0, child:any, steeredRound=0;
   const emit=options.onEvent;
   const complete=async()=>{await record({kind:'host-terminal',round:turn});emit({kind:'frame',frame:{method:'item/completed',params:{item:{kind:'agentMessage',itemId:'visible-'+turn,text:'INJECTED_COMPLETE_'+turn}}}});emit({kind:'terminal',status:'completed'});};
   return {batches:true,retrySafe:false,measureTurn:fixtureMeasureTurn,
    fence(reason:string){void record({kind:'fence',reason});},async cancelTurn(){},
    async close(){if(child&&child.exitCode===null){const exit=new Promise(r=>child.once('exit',r));child.stdin.end();await exit;}await record({kind:'close'});},
-   async steerInput(text:any){await record({kind:'host-steer',round:turn,text});await complete();},
+   async steerInput(text:any){await record({kind:'host-steer',round:turn,text});steeredRound=turn;return {status:'accepted'};},
    async submitInput(text:any){
     turn++;await record({kind:'submit',round:turn,text});
     if(process.env.INJECTED_MODE==='plain'){await complete();return;}
@@ -31,9 +31,8 @@ export default async function(pi:any){
       const frame=JSON.parse(line);if(!frame.result)return;
       await record({kind:'mcp-result',round:turn,frame});
       emit({kind:'frame',frame:{method:'item/completed',params:{item:{kind:'toolCall',tool:name,callId:frame.id,status:'completed',visibleOutput:frame.result.content[0].text}}}});
-      // Deliberately await the expected aggregate steer before terminal.
-      // Native terminal-before-steer is a distinct lifecycle race, not proof
-      // that the host consumed the new context.
+      if (steeredRound !== turn) throw new Error('receipt crossed before the fixture acknowledged the steer');
+      await complete();
      })().catch(error=>emit({kind:'fenced',reason:String(error)}));});
     }
     child.stdin.write(JSON.stringify({jsonrpc:'2.0',id:callId,method:'tools/call',params:{name:'injected_lookup',arguments:args,_meta:{callId}}})+'\n');

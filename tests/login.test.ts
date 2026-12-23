@@ -3,10 +3,9 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { registerMuseExtension } from "../index.js";
+import { registerMuseLogin } from "../src/login.js";
 
-vi.mock("../src/host.js", { spy: true });
-import { discoverMuseCatalog } from "../src/host.js";
+const publishCatalogue = vi.fn(async () => "Available models (provisional): muse-ember-1.1.");
 
 type Command = Parameters<ExtensionAPI["registerCommand"]>[1];
 
@@ -35,13 +34,13 @@ if (process.argv[2] === 'usage') {
   vi.stubEnv("META_API_KEY", "unused-test-value");
   const commands = new Map<string, Command>();
   try {
-    await registerMuseExtension({registerCommand: (name: string, command: Command) => commands.set(name, command),
-      on: () => {}, registerProvider: () => {}} as unknown as ExtensionAPI);
+    registerMuseLogin({ registerCommand: (name: string, command: Command) => commands.set(name, command),
+      on: () => {} } as unknown as ExtensionAPI, publishCatalogue);
     expect(commands.has("muse-login"), "the extension must register /muse-login").toBe(true);
     await run(commands.get("muse-login")!, trace);
   } finally {
     vi.unstubAllEnvs();
-    vi.resetAllMocks();
+    vi.clearAllMocks();
     await rm(dir, { recursive: true, force: true });
   }
 }
@@ -78,20 +77,18 @@ it("shows the vendor device prompt, suppresses arbitrary output and reaps the ch
     expect(visible.flat().join("\n")).not.toContain("not a user-facing diagnostic");
     expect(notify).toHaveBeenCalledWith("Muse sign-in cancelled.", "info");
     expect(() => process.kill(pid, 0)).toThrow(/ESRCH/);
-    expect(discoverMuseCatalog).not.toHaveBeenCalled();
+    expect(publishCatalogue).not.toHaveBeenCalled();
   });
 });
 
-it("reports only official plan and model data without making a model turn", async () => {
+it("reports official models without minting for an unsolicited plan read", async () => {
   await withCommand(async (command, trace) => {
-    vi.mocked(discoverMuseCatalog).mockResolvedValue({source:"providerCatalog", providerId:"meta", profileId:"example",
-      models:[{providerId:"meta", modelId:"muse-ember-1.1", displayLabel:"Ember", contextLimit:1000, outputLimit:100,
-        variants:["minimal"], defaultReasoningEffort:"minimal"}]} as never);
     const {context, notify} = ui(true);
     await command.handler("", context);
-    expect((await readFile(trace, "utf8")).trim().split("\n").map(line => JSON.parse(line)[0])).toEqual([["login"], ["usage", "--json"]]);
-    expect(notify).toHaveBeenCalledWith(expect.stringContaining("Muse plan: example-plan"), "info");
+    expect((await readFile(trace, "utf8")).trim().split("\n").map(line => JSON.parse(line)[0])).toEqual([["login"]]);
+    expect(notify).toHaveBeenCalledWith(expect.stringContaining("/tether-usage pi-muse-tether refresh"), "info");
     expect(notify).toHaveBeenCalledWith(expect.stringContaining("muse-ember-1.1"), "info");
+    expect(publishCatalogue).toHaveBeenCalledOnce();
     expect(notify.mock.calls.flat().join(" ")).not.toContain("never display this field");
   });
 });
@@ -102,7 +99,7 @@ it("shows command usage instead of launching with an argument", async () => {
     await command.handler("unexpected", context);
     expect(notify).toHaveBeenCalledWith("Usage: /muse-login", "warning");
     await expect(readFile(trace)).rejects.toMatchObject({code:"ENOENT"});
-    expect(discoverMuseCatalog).not.toHaveBeenCalled();
+    expect(publishCatalogue).not.toHaveBeenCalled();
   });
 });
 
@@ -120,13 +117,12 @@ it("refuses a second sign-in while the first is active", async () => {
       // Only the first fixture holds open. A wrongly admitted second sign-in
       // can complete rather than blocking the test on the intentionally open first.
       vi.stubEnv("LOGIN_CASE", undefined);
-      vi.mocked(discoverMuseCatalog).mockResolvedValue(undefined as never);
       const {context, notify} = ui(true);
       await command.handler("", context);
       expect(notify).toHaveBeenCalledWith("Muse sign-in is already open.", "warning");
       expect((await readFile(trace, "utf8")).trim().split("\n").map(line => JSON.parse(line)[0]))
         .toEqual([["login"]]);
-      expect(discoverMuseCatalog).not.toHaveBeenCalled();
+      expect(publishCatalogue).not.toHaveBeenCalled();
     } finally {
       controller.abort();
       await running;
@@ -137,7 +133,6 @@ it("refuses a second sign-in while the first is active", async () => {
 it.each(["abcd-2345", "ABcd2345"])("does not display a lowercase-containing device code: %s", async code => {
   await withCommand(async (command) => {
     vi.stubEnv("LOGIN_CODE", code);
-    vi.mocked(discoverMuseCatalog).mockResolvedValue(undefined as never);
     const {context, visible, notify} = ui(true);
     await command.handler("", context);
     const shown = visible.flat().join("\n");

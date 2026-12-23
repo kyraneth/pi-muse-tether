@@ -15,7 +15,7 @@ import { once } from "node:events";
 import { spawnMspConnection } from "@muse-code/sdk";
 import { museLaunchOptions } from "../src/host.js";
 import { qualifyMuseVersion } from "../src/cli-version.js";
-import { quotaPayload, quotaExhausted } from "../src/rate-limit.js";
+import { quotaPayload, quotaMeterFull } from "../src/rate-limit.js";
 import { museDoctor } from "../src/doctor.js";
 const argv = process.argv.slice(2);
 const offline = argv.includes("--offline");
@@ -102,7 +102,7 @@ async function quota(label: string) {
     // A new quota window may return allowance:null/server_sent_no_usage.
     // Unknown is an observation, not exhaustion; retain the native reason too.
     await log({ type: "quota", label, payload, observation: result });
-    if (quotaExhausted(result.usage)) {
+    if (quotaMeterFull(result.usage)) {
       denied({code:"plan_usage_limit_exceeded"}); forbidden=true;
       throw new Error("Provider quota exhausted; no candidate prompt submitted");
     }

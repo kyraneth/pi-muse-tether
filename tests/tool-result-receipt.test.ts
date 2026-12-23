@@ -1,8 +1,9 @@
 import {describe,it,expect} from "vitest";
 import {readFileSync} from "node:fs";
 import {createHash} from "node:crypto";
-import {toolResultReceipt,readStoredToolOutput,UnverifiedTruncatedView} from "../src/tool-result-receipt.js";
+import {toolResultReceipt,readStoredToolOutput,ToolResultProjectionMismatch,UnverifiedTruncatedView,type TruncatedView} from "../src/tool-result-receipt.js";
 import {header, projection, visible, omittedOffset} from "./fixtures/no-save-tool-output.js";
+import {closedCut,closedFooter,closedHeader,closedNoSave} from "./fixtures/closed-no-save-output.js";
 const real=JSON.parse(readFileSync(new URL("./fixtures/tool-errors.json",import.meta.url),"utf8"));
 const errorItem=real.frames[0].frame.params.item;
 const sent={content:real.piErrors[0].content,isError:true};
@@ -10,6 +11,90 @@ const success={status:"completed",visibleOutput:"abc"};
 const ok={content:[{type:"text" as const,text:"abc"}],isError:false};
 const ref={id:"ref",availability:"available",byteLen:3,mediaType:"text/plain"};
 const page={offsetBytes:0,byteLen:3,content:"abc",encoding:"utf8",eof:true,mediaType:"text/plain"};
+describe("complete no-save model-output envelope",()=>{
+ const sha256=(s:string)=>createHash("sha256").update(s).digest("hex");
+ const native=(text:string)=>({content:[{type:"text" as const,text}],isError:false});
+ const [multi,large,single]=closedNoSave;
+ const knownBuild="1.5.0-R11039.1";
+ it.each(closedNoSave)("verifies and reports the captured $label",({size,text,visible,hash})=>{
+  const result=native(text), views:any[]=[];
+  expect(sha256(visible)).toBe(hash);
+  expect(toolResultReceipt({status:"completed",visibleOutput:visible},result,undefined,undefined,undefined,v=>views.push(v),knownBuild)).toBe(result);
+  expect(views).toEqual([{
+   visibleBytes:Buffer.byteLength(visible),projectionBytes:Buffer.byteLength(text),
+   omittedOffsetBytes:closedCut,omittedByteLen:Buffer.byteLength(text)-closedCut,sha256:sha256(text.slice(closedCut)),
+   ellipsisIdentity:"not-present",candidateOmittedOffsetsBytes:[closedCut],
+   modelOutputTruncation:{bannerBytes:Buffer.byteLength(closedHeader(size)),footerBytes:Buffer.byteLength(closedFooter),
+    clientBuild:knownBuild,buildQualification:"qualified"},
+   sources:[{partIndex:0,partOffsetBytes:closedCut,byteLen:Buffer.byteLength(text)-closedCut}],
+  }]);
+ });
+ it.each(["1.5.1-R11278.2","1.5.0-R11039.2","1.5.1-R11278.10"])("does not qualify sibling revision %s",clientBuild=>{
+  const result=native(multi.text), views:TruncatedView[]=[];
+  expect(toolResultReceipt({status:"completed",visibleOutput:multi.visible},result,undefined,undefined,undefined,
+   v=>views.push(v),clientBuild)).toBe(result);
+  expect(views).toEqual([expect.objectContaining({modelOutputTruncation:expect.objectContaining({clientBuild,buildQualification:"unverified"})})]);
+ });
+ it.each([
+  ["missing footer",multi.visible.slice(0,-closedFooter.length)],
+  ["trailing bytes",multi.visible+"\nmore"],
+  ["trailing LF",multi.visible+"\n"],
+  ["trailing space",multi.visible+" "],
+  ["divergent complete line",multi.visible.replace("sample-0000","sample-0001")],
+  ["divergent single line",single.visible.replace("sample-orchard","sample-xrchard")],
+  ["wrong original size",multi.visible.replace("33KB","34KB")],
+  ["wrong shown size",multi.visible.replace("31.8KB","32.8KB")],
+  ["different prose",multi.visible.replace("was not saved","was saved")],
+  ["added ellipsis not introduced by the MSP view",multi.visible.replace(closedFooter,"…"+closedFooter)],
+  ["not a proper prefix",closedHeader(33).replace("31.8KB","33KB")+multi.text+closedFooter],
+ ])("refuses %s without declaring proof",(mutation,visibleOutput)=>{
+  const text=mutation==="divergent single line" ? single.text : multi.text;
+  const views:any[]=[],redactions:any[]=[];
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput},native(text),undefined,s=>redactions.push(s),undefined,v=>views.push(v)))
+   .toThrow(ToolResultProjectionMismatch);
+  expect(views).toEqual([]);expect(redactions).toEqual([]);
+ });
+ it.each([
+  {label:"0MB for a 40 KiB payload",text:large.text,visible:large.visible.replace("40KB","0MB")},
+  {label:"0GB for a 40 KiB payload",text:large.text,visible:large.visible.replace("40KB","0GB")},
+  {label:"0KB for a nonempty payload and prefix",text:"hello".repeat(10),visible:closedHeader(0).replace("31.8KB","0KB")+"hello"+closedFooter},
+  {label:"sub-MiB payload reported in MB",text:large.text.repeat(2),visible:large.visible.replace("40KB","0.1MB")},
+ ])("refuses a size label with $label",({text,visible:visibleOutput})=>{
+  const views:any[]=[];
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput},native(text),undefined,undefined,undefined,v=>views.push(v),knownBuild))
+   .toThrow(ToolResultProjectionMismatch);
+  expect(views).toEqual([]);
+ });
+ it("does not reinterpret source-authored headers or qualify a receipt with no loss reporter",()=>{
+  const result=native(multi.visible),views:any[]=[];
+  expect(toolResultReceipt({status:"completed",visibleOutput:multi.visible},result,undefined,undefined,undefined,v=>views.push(v),knownBuild)).toBe(result);
+  expect(views).toEqual([]);
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput:multi.visible},native(result.content[0].text+" retained bytes"),
+   undefined,undefined,undefined,()=>{})).toThrow(ToolResultProjectionMismatch);
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput:multi.visible},native(multi.text))).toThrow(ToolResultProjectionMismatch);
+ });
+ it("refuses this envelope as the projection of an MCP failure, image layout, or stored receipt",()=>{
+  const result=native(multi.text),view=()=>{throw new Error("must not report loss")};
+  expect(()=>toolResultReceipt({status:"failed",failureReason:multi.visible,visibleOutput:`tool failed: ${multi.visible}`},
+   {...result,isError:true},undefined,undefined,undefined,view)).toThrow(ToolResultProjectionMismatch);
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput:multi.visible},
+   {...result,content:[...result.content,{type:"image",mimeType:"image/png",data:"iVBORw0KGgo="}]},
+   undefined,undefined,()=>{},view)).toThrow(ToolResultProjectionMismatch);
+  expect(()=>toolResultReceipt({status:"completed",visibleOutput:multi.visible,outputRef:{availability:"available"}},
+   result,multi.visible,undefined,undefined,view)).toThrow(ToolResultProjectionMismatch);
+ });
+ it("verifies UTF-8 payload and redaction while preserving a literal ellipsis in a complete envelope",()=>{
+  const first="α bearer permission. tail\n", shownFirst="α Bearer [REDACTED] tail\n";
+  const textPrefix=first+"x".repeat(closedCut-Buffer.byteLength(first+"…"))+"…";
+  const body=shownFirst+textPrefix.slice(first.length),text=textPrefix+"x".repeat(40960-closedCut);
+  const result=native(text),views:any[]=[],redactions:any[]=[];
+  expect(toolResultReceipt({status:"completed",visibleOutput:closedHeader(40)+body+closedFooter},result,undefined,
+   s=>redactions.push(...s),undefined,v=>views.push(v))).toBe(result);
+  expect(views[0]).toMatchObject({omittedOffsetBytes:closedCut,candidateOmittedOffsetsBytes:[closedCut],ellipsisIdentity:"not-present"});
+  expect(redactions).toEqual(expect.arrayContaining([expect.objectContaining({reason:"vendor-redaction",
+    piOffsetBytes:Buffer.byteLength("α bearer "),museOffsetBytes:Buffer.byteLength(closedHeader(40)+"α Bearer ")})]));
+ });
+});
 describe("MSP 1.4.14 exact tool result receipts",()=>{
  it("verifies the unmodified fixture ENOENT frame against the journal result",()=>{
   expect(toolResultReceipt(errorItem,sent)).toEqual(sent);
@@ -46,11 +131,11 @@ describe("MSP 1.4.14 exact tool result receipts",()=>{
   expect(views).toEqual([expect.objectContaining({visibleBytes:65536,projectionBytes:273247,
     omittedOffsetBytes:omittedOffset,omittedByteLen:273247-omittedOffset,
     sha256:createHash("sha256").update(projection.slice(omittedOffset)).digest("hex"),
-    modelOutputTruncation:{bannerBytes:Buffer.byteLength(header)}})]);
+    modelOutputTruncation:{bannerBytes:Buffer.byteLength(header),clientBuild:"unknown build",buildQualification:"unverified"}})]);
  });
  it.each([["empty", ""], ["whole", "α🙂tail"]])("refuses a no-save banner with a non-proper projection prefix (%s)",(_,prefix)=>{
   const result={content:[{type:"text" as const,text:"α🙂tail"}]}, views:any[]=[];
-  expect(()=>toolResultReceipt({status:"completed",truncated:true,visibleOutput:header+prefix},result,undefined,undefined,undefined,v=>views.push(v)))
+  expect(()=>toolResultReceipt({status:"completed",truncated:true,visibleOutput:header+prefix},result,undefined,undefined,undefined,v=>views.push(v),"1.5.0-R11039.1"))
    .toThrow(UnverifiedTruncatedView);
   expect(views).toEqual([]);
  });
@@ -65,7 +150,8 @@ describe("MSP 1.4.14 exact tool result receipts",()=>{
   expect(views).toEqual([{
    visibleBytes:65536,projectionBytes:120000,omittedOffsetBytes:cut,omittedByteLen:120000-cut,
    sha256:createHash("sha256").update(text.slice(cut)).digest("hex"),ellipsisIdentity:"generated",candidateOmittedOffsetsBytes:[cut],
-   modelOutputTruncation:{bannerBytes:Buffer.byteLength(banner)},sources:[{partIndex:0,partOffsetBytes:cut,byteLen:120000-cut}],
+   modelOutputTruncation:{bannerBytes:Buffer.byteLength(banner),clientBuild:"unknown build",buildQualification:"unverified"},
+   sources:[{partIndex:0,partOffsetBytes:cut,byteLen:120000-cut}],
   }]);
  });
  it("reports redaction offsets in the original MSP view, including banner bytes",()=>{

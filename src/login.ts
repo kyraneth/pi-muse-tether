@@ -1,11 +1,8 @@
 import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionCommandContext } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { resolveMuseBinary } from "./qualification-records.js";
-import { discoverMuseCatalog } from "./host.js";
-import { authoritativeCatalogue } from "./catalog-cache.js";
-import { museCatalogAssessment } from "./catalog.js";
 
 function runOfficial(binary: string, args: string[], cwd: string, signal: AbortSignal,
   readLine: (line: string, source: "stdout" | "stderr") => void) {
@@ -53,25 +50,7 @@ function devicePrompt(update: (prompt: {url?: string; code?: string}) => void) {
   };
 }
 
-async function officialPlan(binary: string, cwd: string, signal: AbortSignal) {
-  let plan: string | undefined;
-  const code = await runOfficial(binary, ["usage", "--json"], cwd, signal, (line, source) => {
-    if (source !== "stdout") return;
-    try {
-      const {tier} = JSON.parse(line);
-      if (typeof tier === "string" && /^[\p{L}\p{N}][\p{L}\p{N} ._-]*$/u.test(tier)) plan = tier;
-    } catch { /* Only the documented JSON output is used. */ }
-  });
-  return code === 0 ? plan : undefined;
-}
-
-async function officialModels(binary: string, signal: AbortSignal) {
-  const catalogue = await discoverMuseCatalog(signal, {afterLogin: binary});
-  if (!authoritativeCatalogue(catalogue)) return undefined;
-  return museCatalogAssessment(catalogue).valid.map(row => row.modelId as string);
-}
-
-export function registerMuseLogin(pi: ExtensionAPI) {
+export function registerMuseLogin(pi: ExtensionAPI, publishCatalogue: (binary: string, ctx: ExtensionCommandContext, signal: AbortSignal) => Promise<string>) {
   let active: AbortController | undefined;
   pi.on("session_shutdown", () => active?.abort());
   pi.registerCommand("muse-login", {description: "Sign in to Muse Code with your Meta account", async handler(args, ctx) {
@@ -94,13 +73,14 @@ export function registerMuseLogin(pi: ExtensionAPI) {
             show(["Open this page to sign in to Muse:", prompt.url, prompt.code && `Device code: ${prompt.code}`].filter(Boolean).join("\n"))));
           if (code !== 0) throw new Error("Official login did not finish successfully");
           signedIn = true;
-          show("Muse signed in. Checking plan and available models…");
-          const [plan, models] = await Promise.allSettled([officialPlan(binary, ctx.cwd, signal), officialModels(binary, signal)]);
+          // Starts synchronous invalidation immediately after sign-in, then one
+          // registry-owned catalogue read. No allowance query or mint follows sign-in.
+          const catalogue = publishCatalogue(binary, ctx, signal);
+          show("Muse signed in. Checking available models…");
+          const modelStatus = await catalogue.catch(() => "Catalogue readback: failed.");
           signal.throwIfAborted();
-          const tier = plan.status === "fulfilled" ? plan.value : undefined;
-          const ids = models.status === "fulfilled" ? models.value : undefined;
-          return `Muse sign-in complete. ${tier ? `Muse plan: ${tier}.` : "Muse did not report a subscription plan."}\n`
-            + `Available models: ${ids ? ids.join(", ") || "none reported" : "no official account catalogue available"}.`;
+          return `Muse sign-in complete. ${modelStatus}\n`
+            + "To explicitly read allowance, use /tether-usage pi-muse-tether refresh (may renew the official login).";
         };
         // A pre-aborted command can resolve before Pi mounts its component.
         void Promise.resolve().then(begin).then(done, () => done(""));
@@ -108,7 +88,7 @@ export function registerMuseLogin(pi: ExtensionAPI) {
           if (keys.matches(data, "tui.select.cancel") || data === "\x03") controller.abort();
         }};
       });
-      if (signal.aborted) ctx.ui.notify(signedIn ? "Muse signed in; plan and model lookup cancelled." : "Muse sign-in cancelled.", "info");
+      if (signal.aborted) ctx.ui.notify(signedIn ? "Muse signed in; model lookup cancelled." : "Muse sign-in cancelled.", "info");
       else if (message) ctx.ui.notify(message, "info");
       else ctx.ui.notify(`Muse sign-in could not complete. The official terminal command is: ${terminal}`, "error");
     } finally {

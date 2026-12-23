@@ -2,12 +2,16 @@ import { resolveMuseBinary, batchEligibility, clientBuildLabel } from "./qualifi
 import { featureNotice, featureActive, MuseFeatureUnavailable } from "./features.js";
 import { committedCalls } from "./batch-schema.js";
 import { isNewerThanTestedCli, qualifyMuseVersion } from "./cli-version.js";
-import { catalogueIdentity, refreshCatalogueFromHost } from "./catalog-cache.js";
 import { resolveMuseEffort } from "./thinking-config.js";
-import { museCatalogAssessment } from "./catalog.js";
-import { hasQuotaData, publishQuota, quotaExhausted, quotaExhaustedResetIso } from "./rate-limit.js";
+import { museCatalogueOverride, museCatalogAssessment } from "./catalog.js";
+import { hasQuotaData, publishQuota } from "./rate-limit.js";
+import { usageIdentity } from "./usage.js";
+import { museQuotaRefusal, museRetryFact } from "./provider-facts.js";
+import type { ErrorFact, Retry } from "pi-tether-core/allowance";
 import { retryCause } from "./retry-status.js";
 import { MuseLedger } from "./request-ledger.js";
+import { guardMuseConnection } from "./msp-send.js";
+import { hasToolBackground } from "./tool-result-receipt.js";
 import type { TurnInputPart } from "./wire-types.js";
 import { NATIVE_SEARCH_TOOL, nativeSearchRefusal, strictMuse, searchQuery, searchSources, type NativeSearchEntry } from "./native-search.js";
 import { homedir } from "node:os";
@@ -18,7 +22,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { isAbsolute, join } from "node:path";
 import { createVendorRoot, vendorProcessEnv, seedVendorCatalogue, writePromptSettings, privateWorkspace, promptSettings, museToolset, discoverSkillsOff, linkHostLogin, assertLoginSafe, type SkillsOff } from "./settings.ts";
 import {
-  Connection, DiscardedSessions, MspError, Session, readSessionDurability,
+  Connection, DiscardedSessions, MspError, ProtocolError, Session, readSessionDurability,
   spawnMspConnection,
   type ApprovalHandler, type ExitClassification, type SessionFoldView,
   type SessionOptions, type SpawnMspConnectionOptions, type ViewEvent,
@@ -47,7 +51,7 @@ export type MuseHostEvent =
   | { kind: "frame"; frame: MuseFrame }
   | { kind: "terminal"; turnId: string; status: "completed" | "cancelled" | "failed"; frame: MuseFrame; lastRetryHttpStatus?: number; lastRetryCause?: string }
   | { kind: "admission-refused"; httpStatus?: number }
-  | { kind: "fenced"; reason: string }
+  | { kind: "fenced"; reason: string; transportLost?: true }
   | { kind: "degraded"; feature: "rawLog"; reason: string }
   | { kind: "tool-batch"; calls: Array<{callId:string;name:string;args:Record<string,unknown>}> }
   | { kind: "native-search"; entry: NativeSearchEntry }
@@ -66,6 +70,10 @@ export interface MuseHostOptions {
   piSessionId?: string;
   /** Filled from official model/list by openMuseHost, not a guessed ladder. */
   catalogueEfforts?: readonly string[];
+  /** The selected Pi window and requested effort are display inputs, never admission evidence. */
+  selectedLimits?: { contextWindow?: number; maxTokens?: number; requestedOutput?: number; hasImages?: boolean };
+  requestedEffort?: string;
+  assertCatalogueReady?: () => void;
   /** Private supported settings; session/start MUST name this host's cwd. */
   privatePrompt?: { systemPrompt: string; skillsOff?: SkillsOff };
   /** Owned by openMuseHost, never a credential-value reader. */
@@ -83,6 +91,8 @@ export interface MuseHostOptions {
   /** Absolute official binary path; useful when the test changes HOME. */
   binary?: string;
   onEvent?: (event: MuseHostEvent) => void;
+  onQuotaPush?: (usage: unknown) => void;
+  onProviderFact?: (event: "pi.provider.retry" | "pi.provider.error", fact: Retry | ErrorFact) => void;
   /** Stop an opening host when its Pi binding is retired. */
   signal?: AbortSignal;
   /** Qualified transport versions, set by openMuseHost after admission. Fixture
@@ -138,17 +148,17 @@ const QUOTA_EXHAUSTION_MESSAGE = /quota\s*(?:exhausted|exceeded|limit|reached)|i
  * belong to Muse Code's own retry chain and must not be fenced as exhausted
  * subscription quota.
  */
-function quotaDenial(error: unknown, seen = new Set<unknown>()): boolean {
+function quotaDenial(error: unknown, seen = new Set<unknown>(), allowProse = true): boolean {
   if (!error || typeof error !== "object" || seen.has(error)) return false;
   seen.add(error);
   const value = error as Record<string, unknown>;
   if (value.quota !== undefined && value.quota !== null && typeof value.quota === "object") return true;
   if ([value.errorKind, value.kind, value.code].some(v => typeof v === "string" && /quota|plan.*limit/i.test(v))) return true;
-  if ([value.message, value.reason].some(v => typeof v === "string" && QUOTA_EXHAUSTION_MESSAGE.test(v))) return true;
-  return [value.data, value.error, value.cause].some(nested => quotaDenial(nested, seen));
+  if (allowProse && [value.message, value.reason].some(v => typeof v === "string" && QUOTA_EXHAUSTION_MESSAGE.test(v))) return true;
+  return [value.data, value.error, value.cause].some(nested => quotaDenial(nested, seen, allowProse));
 }
 
-function quotaDetails(error: unknown, seen = new Set<unknown>()): { limitKind?: string; resetsAtMs?: number; message?: string } {
+function quotaDetails(error: unknown, seen = new Set<unknown>()): { limitKind?: string; resetsAtMs?: number; httpStatus?: number; message?: string } {
   if (!error || typeof error !== "object" || seen.has(error)) return {};
   seen.add(error);
   const value = error as Record<string, any>;
@@ -158,15 +168,17 @@ function quotaDetails(error: unknown, seen = new Set<unknown>()): { limitKind?: 
     : typeof value.resetsAtMs === "number" && Number.isFinite(value.resetsAtMs)
       ? value.resetsAtMs
       : undefined;
+  let httpStatus = [value.httpStatus, value.status, value.statusCode].find(v => Number.isInteger(v));
   let message = [value.message, value.reason].find((v): v is string => typeof v === "string" && v.trim().length > 0)?.trim();
   for (const nested of [value.error, value.data, value.cause]) {
     if (!nested || nested === error) continue;
     const child = quotaDetails(nested, seen);
     limitKind ??= child.limitKind;
     resetsAtMs ??= child.resetsAtMs;
+    httpStatus ??= child.httpStatus;
     message ??= child.message;
   }
-  return { limitKind, resetsAtMs, message };
+  return { limitKind, resetsAtMs, httpStatus, message };
 }
 
 /**
@@ -256,6 +268,11 @@ function privatePiMcp(options: MuseHostOptions) {
 }
 
 /** Deliberately hides submit/replay/pending mutators from the driver-facing type. */
+export type SteerIdentity = { commandId: string; turnId: string };
+export type SteerOutcome =
+  | { status: "accepted" | "unknown"; identity: SteerIdentity }
+  | { status: "refused"; identity?: SteerIdentity; applyFatalRefusal?: () => void };
+
 type Submission = { commandId: string; turnId?: string; terminal: boolean; started: boolean; preIdentity?: MuseFrame[];
   admit?: () => void; refuse?: (error: Error) => void;
   searches?: Map<string, {itemId: string; query: string | null; completed: boolean}> };
@@ -281,6 +298,7 @@ export class MuseHost {
   #busy = false;
   #stage?: {complete:(event:StagedTerminal)=>void; reject:(error:Error)=>void};
   #retrySafe = true; // No turn/start has been sent for this attempt.
+  #lastRequestedEffort?: string;
   // Turn-scoped committed identities survive vendor stream retries and receipts.
   #committedCalls = new Map<string, string>();
   #committedBatches = new Set<string>();
@@ -295,6 +313,8 @@ export class MuseHost {
   readonly #durability: SessionOptions["durability"];
   readonly ledger: MuseLedger;
   private readonly connection: Connection;
+  private readonly rawConnection: Connection;
+  #catalogueGuard?: () => void;
   private readonly closeProcess: () => Promise<unknown>;
   private readonly makeSession: (options: SessionOptions) => Session;
 
@@ -307,7 +327,11 @@ export class MuseHost {
   ) {
     validateOptions(options);
     this.ledger = new MuseLedger(options.piSessionId??null,options.model??null,options.contributorMode??"on",options.pickerModel??options.model??null);
-    this.connection = connection;
+    this.#catalogueGuard = options.assertCatalogueReady;
+    this.connection = guardMuseConnection(connection, () => this.assertSpendReady());
+    // Teardown must cancel the already-identified turn even after retirement;
+    // this is not an admission or retry path.
+    this.rawConnection = connection;
     this.closeProcess = closeProcess;
     this.makeSession = makeSession;
     this.#options = { ...options, tools: [...options.tools] };
@@ -324,8 +348,13 @@ export class MuseHost {
     connection.onServerRequest(async (request) => {
       if (request.method === "approval/request" || request.method === "userInput/request") {
         // Do not await session lookup, Session.apply().io or approval/decide.
-        this.receive({ method: request.method === "userInput/request" ? "userInput/requested" : request.method,
-          params: request.params });
+        try {
+          this.receive({ method: request.method === "userInput/request" ? "userInput/requested" : request.method,
+            params: request.params });
+        } catch (error) {
+          this.fence("Muse server request handler failed");
+          throw error;
+        }
         return {};
       }
       throw new MspError({ code: -32601, message: `method not found: ${request.method}`,
@@ -361,6 +390,8 @@ export class MuseHost {
   }
   /** SDK Connection.command's documented nothing-admitted overload classes. */
   get retrySafe(): boolean { return this.#retrySafe; }
+  /** Client build bound to this transport and reported in client_route. */
+  get clientBuild(): string { return this.#options.clientBuild ?? "unknown build"; }
   /** Qualified client/SDK versions admitted for this host, if tracked. */
   get versions(): { client: string; sdk: string } | undefined { return this.#options.versions; }
   #refusal(error:unknown) {
@@ -398,8 +429,8 @@ export class MuseHost {
         // the private trusted workspace keeps project rules out (settings.ts).
         ...(this.#options.privatePrompt ? {workspaceRoot: this.#options.privateWorkspace ?? this.#options.cwd} : {}),
         config: { mcpServers },
-      }, { maxAttempts: 1 }); // no engine retry/replay
-      this.#assertLive();
+      });
+      this.assertSpendReady();
       const result = raw as unknown as Extract<NonNullable<SessionOptions["opening"]>, { verb: "session/start" }>["result"];
       if (typeof result.session?.sessionId !== "string") throw new Error("Invalid Muse session/start result");
       if(this.#options.privatePrompt && (result.session as any).permissionState?.reviewerAuthority!=="human")
@@ -433,6 +464,7 @@ export class MuseHost {
         if(!(typeof sub.subscriptionId==="number" && Number.isFinite(sub.subscriptionId)))throw new Error("Muse rawLog subscription absent");
         this.#logSubscription=sub.subscriptionId;
       } catch (error) {
+        this.assertSpendReady();
         if (policyDenial(error)) throw error;
         this.degradeBatches("rawLog schema/subscription unavailable");
       } }
@@ -534,7 +566,11 @@ export class MuseHost {
       return;
     }
     if (frame.method === "usage/changed") {
-      if (hasQuotaData(frame.params)) { publishQuota(frame.params); this.ledger.quota(frame.params); }
+      if (!this.#closing && !this.#dead && hasQuotaData(frame.params)) {
+        publishQuota(frame.params);
+        this.ledger.quota(frame.params);
+        try { this.#options.onQuotaPush?.(frame.params); } catch { /* telemetry only */ }
+      }
       return;
     }
     if (typeof frame.params?.sessionId !== "string") return;
@@ -554,16 +590,24 @@ export class MuseHost {
   #apply(frame: MuseFrame): void {
     if (!this.#session || !this.#emptyPending() || this.#dead) return;
     const params = frame.params!;
-    const retry=["turn/retryScheduled","turn/modelRetryScheduled"].includes(frame.method);
-    if(retry)this.ledger.observe(frame); // Includes refused retries, before any latch.
+    const method = frame.method;
+    const retry = method === "turn/retryScheduled" || method === "turn/modelRetryScheduled";
+    if (retry) this.ledger.observe(frame); // Includes refused retries, before any latch.
+    if ((retry || method === "turn/modelAttemptStarted") && this.#busy && params.turnId === this.#submission?.turnId) {
+      try { this.#options.onProviderFact?.("pi.provider.retry", museRetryFact(method, params, this.#submission?.commandId ?? null)); }
+      catch { /* telemetry only */ }
+    }
     // Only protocol error fields count; model/user/tool text is never scanned.
     if(serverRequiresUpgrade(params.error) || (retry && serverRequiresUpgrade(params)) || policyDenial(params.error) || (["turn/retryScheduled","turn/modelRetryScheduled"].includes(frame.method) && policyDenial(params))){
       this.#emit({kind:"frame",frame});
       this.#refusal(policyDenial(params.error) || serverRequiresUpgrade(params.error) ? params.error : params);return;
     }
     if (quotaDenial(params.error) || (retry && quotaDenial(params))) {
+      const error = quotaDenial(params.error) ? params.error : params;
+      if (this.#busy && params.turnId === this.#submission?.turnId)
+        this.#recordQuotaRefusal(error, method === "turn/completed" ? "terminal" : "stream");
       this.#emit({kind:"frame",frame});
-      this.fence(quotaFenceMessage(quotaDenial(params.error) ? params.error : params)); return;
+      this.fence(quotaFenceMessage(error)); return;
     }
     if(retry){
       if(!this.#busy || params.turnId!==this.#submission?.turnId) {
@@ -588,6 +632,20 @@ export class MuseHost {
     }
     if (this.#reason && frame.method !== "turn/completed") return;
     const item = params.item as Record<string, unknown> | undefined;
+    if (method === "item/updated" && item?.kind === "toolCall" &&
+        typeof item.tool === "string" && this.#tools.has(item.tool) && hasToolBackground(item)) {
+      const status = item.backgroundStatus as { state?: unknown; status?: unknown; kind?: unknown } | undefined;
+      const label = (v: unknown) => typeof v === "string" ? v : null;
+      // Use the dedicated-home ledger shape; never record the result body.
+      this.ledger.record("dedicated_mcp_call_background", {
+        event: method, itemId: label(item.itemId), tool: item.tool,
+        releaseCause: label(item.releaseCause),
+        backgroundStatus: label(status?.state ?? status?.status ?? status?.kind ?? status),
+        background: typeof item.background === "boolean" ? item.background : null,
+        backgroundInitiator: label(item.backgroundInitiator), turnId: label(params.turnId ?? item.turnId),
+        monotonicNs: process.hrtime.bigint().toString(),
+      });
+    }
     const nativeSearch = this.#options.nativeSearch && !this.#stage && item?.kind === "toolCall" && item.tool === NATIVE_SEARCH_TOOL;
     if (this.#options.nativeSearch && item?.kind === "webSearch") {
       this.fence("Muse emitted hosted search under the client-only recipe"); return;
@@ -645,6 +703,13 @@ export class MuseHost {
       search = this.#projectSearch(frame.method, item, submission);
       if (this.#reason) return;
     }
+    if (frame.method === "session/tokenUsage" && !usageIdentity(params)) {
+      // A telemetry record without a native key cannot establish request
+      // identity or enter the SDK fold. Preserve its counters, don't end work.
+      this.ledger.observe(frame);
+      if (!this.#reason && !this.#closing) this.#emit({ kind: "frame", frame });
+      return;
+    }
     if (frame.method === "turn/completed" &&
       (!this.#submission?.turnId || params.turnId !== this.#submission.turnId ||
         !["completed", "cancelled", "failed"].includes(String(params.terminal)))) {
@@ -678,7 +743,7 @@ export class MuseHost {
         };
         // Do not release a completed coding turn (and permit a new auxiliary
         // host) until refresh metadata is known safe. No credential bytes read.
-        if(this.#options.verifyLogin)void this.#options.verifyLogin().then(finish,error=>this.fence(String(error?.message??error)));
+        if(this.#options.verifyLogin)void this.#options.verifyLogin().then(finish).catch(error=>this.fence(String(error?.message??error)));
         else finish();
       }
     } catch { this.fence("Muse fold refused frame"); }
@@ -780,8 +845,32 @@ export class MuseHost {
     }
   }
 
-  async submitInput(text: string | TurnInputPart[], requestedEffort?: string): Promise<{ turnId: string; commandId: string }> {
-    const {tier:effort, resolution:effortResolution} = resolveMuseEffort(requestedEffort, this.#options.catalogueEfforts, this.#options.model);
+  assertSpendReady() {
+    this.#options.signal?.throwIfAborted();
+    this.#assertLive();
+    this.#catalogueGuard?.();
+    this.#options.signal?.throwIfAborted();
+    this.#assertLive();
+  }
+
+  setCatalogueGuard(guard?: () => void) { this.#catalogueGuard = guard; }
+
+  async #admitSpend(requestedEffort?: string, input?: readonly TurnInputPart[], selectedLimits = this.#options.selectedLimits) {
+    this.assertSpendReady();
+    if (!this.#options.echo && this.#options.catalogueEfforts && this.#options.binary) {
+      const catalog = await queryMuseModels(this.rawConnection, this.#options.signal, () => this.assertSpendReady(), this.sessionId);
+      const row = admitMuseRoute(catalog, { ...this.#options, selectedLimits }, requestedEffort);
+      if (row.isActive !== true) throw new Error("Muse session did not attest the selected active model; no model request submitted");
+      if (input?.some(part => part.type === "image") && selectedLimits?.hasImages === false)
+        throw new Error("Muse image input is not supported on the selected route; no model request submitted");
+      return resolveMuseEffort(requestedEffort, row.variants, this.#options.model);
+    }
+    return resolveMuseEffort(requestedEffort, this.#options.catalogueEfforts, this.#options.model);
+  }
+
+  async admitToolContinuation() { await this.#admitSpend(this.#lastRequestedEffort); }
+
+  async submitInput(text: string | TurnInputPart[], requestedEffort?: string, selectedLimits?: MuseHostOptions["selectedLimits"]): Promise<{ turnId: string; commandId: string }> {
     this.#assertLive();
     if (!this.#session) throw new Error("Muse session not open");
     if (!this.#emptyPending()) this.#assertLive();
@@ -793,27 +882,16 @@ export class MuseHost {
     // session that exceeds the client's inbound limit must name the size, the
     // limit and the next step instead of dying mid-work with "no replay".
     const input = inputParts(text);
+    await this.#options.verifyLogin?.();
+    const {tier:effort, resolution:effortResolution} = await this.#admitSpend(requestedEffort, input, selectedLimits);
     const frameBytes = turnStartFrameBytes({ sessionId: this.sessionId, commandId, input, reasoningEffort: effort });
     if (frameBytes > MUSE_INBOUND_FRAME_LIMIT_BYTES) throw new MuseFrameOverInboundLimit(frameBytes);
-    await this.#options.verifyLogin?.();
-    this.#assertLive();
-    if (!this.#options.echo) {
-      const result = await this.connection.request("usage/read", {}).catch(error=>{if(!this.#refusal(error) && quotaDenial(error))this.fence(quotaFenceMessage(error));throw error;});
-      const usage = result.usage as any;
-      if (hasQuotaData(usage)) {
-        publishQuota(usage); this.ledger.quota(usage);
-        // Muse reports percentages; 100% is the provider's exhausted plan boundary.
-        if (quotaExhausted(usage)) {
-          const resetIso = quotaExhaustedResetIso(usage);
-          const msg = `Muse plan usage limit reached (quota exceeded); no turn submitted${resetIso ? ` (resets at ${resetIso})` : ""}`;
-          this.fence(msg);
-          throw new Error(msg);
-        }
-      }
-    }
-    this.#assertLive(); // Abort may have settled the preflight while it was awaiting I/O.
+    this.assertSpendReady();
+    // Allowance is advisory. No quota query or manufactured refusal before
+    // admission; Muse owns actual turn/start and terminal quota refusals.
     const submission: Submission = { commandId, turnId: undefined, terminal: false, started: false };
     this.#submission = submission;
+    this.#lastRequestedEffort = requestedEffort;
     this.#committedCalls.clear(); this.#committedBatches.clear(); this.#lastRetryHttpStatus=undefined; this.#lastRetryCause=undefined;
     this.#retrySafe = false;
     this.#busy = true;
@@ -867,6 +945,7 @@ export class MuseHost {
         ((error.code===-32001 && error.kind==="overloaded") || (error.code===-32031 && error.kind==="backpressured"));
       this.#refusal(error);
       if (quotaDenial(error) && !policyDenial(error)) {
+        this.#recordQuotaRefusal(error, "submission");
         this.ledger.record("quota_refusal", {phase:"turn_admission"});
         this.fence(quotaFenceMessage(error));
       } else if (refused && !this.#retrySafe) {
@@ -878,55 +957,89 @@ export class MuseHost {
     }
   }
 
-  /** Actual Pi user steering only; tool results never use this command. */
-  async steerInput(text:string | TurnInputPart[]):Promise<void> {
-    this.#assertLive();
-    const turnId=this.#submission?.turnId;
-    if(!turnId||!this.#busy||this.#submission?.terminal)throw new Error("Muse steering target completed; no resubmit");
-    const commandId=this.connection.mintCommandId();this.#steers.add(commandId);
+  #recordQuotaRefusal(error: unknown, phase: "submission" | "stream" | "terminal") {
     try {
-      const ack=await this.connection.command("turn/steer",{sessionId:this.sessionId,expectedTurnId:turnId,input:typeof text === "string" ? [{type:"text",text}] : text},{commandId,maxAttempts:1});
-      if(ack.status!=="accepted"||ack.commandId!==commandId||ack.turnId!==turnId)throw new Error("Muse steering unconfirmed; no resubmit");
-      this.#assertLive();
-    }catch(error){if(!this.#refusal(error) && !this.#closing)this.fence("Muse steering failed; no replay");throw error;}
+      const { httpStatus, resetsAtMs } = quotaDetails(error);
+      this.#options.onProviderFact?.("pi.provider.error", museQuotaRefusal(phase, quotaDenial(error, new Set(), false), httpStatus, resetsAtMs));
+    } catch { /* telemetry only */ }
   }
 
-  fence(reason: string): void {
+  /** Actual Pi user steering only; tool results never use this command. */
+  async steerInput(text: string | TurnInputPart[], onSend?: (identity: SteerIdentity) => void): Promise<SteerOutcome> {
+    const turnId = this.#submission?.turnId;
+    if (!turnId || !this.#busy || this.#submission?.terminal) return { status: "refused" };
+    const input = inputParts(text);
+    try {
+      await this.#admitSpend(this.#lastRequestedEffort, input);
+      this.assertSpendReady();
+    } catch { return { status: "refused" }; } // No steer was handed to the SDK.
+    if (this.#submission?.turnId !== turnId || !this.#busy || this.#submission?.terminal) return { status: "refused" };
+    const commandId = this.connection.mintCommandId();
+    const identity = { commandId, turnId };
+    this.#steers.add(commandId);
+    onSend?.(identity);
+    try {
+      // Spend was checked synchronously above. After handoff an ambiguous
+      // pipe error or EOF does not distinguish a failed write from a lost reply.
+      const ack = await this.rawConnection.command("turn/steer", { sessionId: this.sessionId, expectedTurnId: turnId, input }, { commandId, maxAttempts: 1 });
+      if (ack.status === "accepted" && ack.commandId === commandId && ack.turnId === turnId) return { status: "accepted", identity };
+    } catch (error) {
+      if (error instanceof MspError) {
+        const typedFatal = serverRequiresUpgrade(error) || policyDenial(error) || quotaDenial(error);
+        // Record the correlated refusal and release the already-admitted MCP
+        // handoff before a fatal refusal retires the bridge. No fallback spend
+        // is admitted when the vendor has restricted the route.
+        const applyFatalRefusal = !typedFatal ? undefined : () => {
+          if (!this.#refusal(error)) {
+            this.#recordQuotaRefusal(error, "submission");
+            this.fence(quotaFenceMessage(error));
+          }
+        };
+        return { status: "refused", identity, applyFatalRefusal };
+      }
+      // In pinned SDK 1.4.14 this exact local rejection occurs before
+      // transport.write. EOF and close of an in-flight request are different.
+      if (error instanceof ProtocolError && error.message === "connection is closed") return { status: "refused" };
+    }
+    return { status: "unknown", identity };
+  }
+
+  fence(reason: string, transportLost?: true): void {
     if (this.#reason) return;
     this.#reason = reason;
-    this.ledger.retire("fenced", reason.split(":")[0].slice(0, 120));
+    try { this.ledger.retire("fenced", reason.split(":")[0].slice(0, 120)); } catch { /* Fencing is not contingent on evidence writes. */ }
     this.#submission?.refuse?.(new Error(reason));
-    this.#emit({ kind: "fenced", reason });
+    this.#emit({ kind: "fenced", reason, ...(transportLost ? { transportLost } : {}) });
     void this.close().catch(() => undefined);
   }
 
   hostExited(exit: ExitClassification | { kind: "transportEof" }): void {
     // Report BOTH exit and EOF; public Session.hostExited owns idempotence.
-    this.ledger.record("process_exit",{exitKind:exit.kind});
+    try { this.ledger.record("process_exit",{exitKind:exit.kind}); } catch { /* The host still died. */ }
     if (exit.kind === "cleanShutdown" && this.#closing) return;
     const death = exit.kind === "cleanShutdown" ? { kind: "transportEof" as const } : exit;
     this.#dead = true;
-    this.#session?.hostExited(death);
-    this.fence(`Muse host died; ephemeral lineage discarded (${JSON.stringify(exit)})`);
+    try { this.#session?.hostExited(death); } catch { /* Still fence and close the transport. */ }
+    this.fence(`Muse host died; ephemeral lineage discarded (${JSON.stringify(exit)})`, true);
   }
 
   close(reason = "close"): Promise<void> {
     if (!this.#closePromise) {
       this.#closing = true;
       this.#stage?.reject(new Error("Muse closed during staged replay; no replay"));
-      this.ledger.retire(reason);
+      try { this.ledger.retire(reason); } catch { /* Teardown must still run. */ }
       const submission = this.#submission;
       submission?.refuse?.(new Error("Muse closed while awaiting queued admission; no replay"));
       if (submission && !submission.terminal && !this.#retrySafe) {
-        this.ledger.record("turn_retired", { commandId: submission.commandId, turnId: submission.turnId ?? null,
-          admission: submission.turnId ? "identified" : "unknown" });
+        try { this.ledger.record("turn_retired", { commandId: submission.commandId, turnId: submission.turnId ?? null,
+          admission: submission.turnId ? "identified" : "unknown" }); } catch { /* Teardown must still run. */ }
       }
       if (submission?.turnId && !submission.terminal && !this.#dead) {
         const { commandId, turnId } = submission;
-        this.ledger.record("turn_cancel_requested", { commandId, turnId });
+        try { this.ledger.record("turn_cancel_requested", { commandId, turnId }); } catch { /* Still attempt cancellation. */ }
         // SDK close drains already-enqueued writes before EOF on a healthy
         // peer, and owns escalation/reaping. Never await a cancel response.
-        void this.connection.command("turn/cancel", { sessionId: this.sessionId, turnId }, { maxAttempts: 1 })
+        void this.rawConnection.command("turn/cancel", { sessionId: this.sessionId, turnId }, { maxAttempts: 1 })
           .catch(error=>{this.#refusal(error);});
       }
       this.#closePromise = Promise.resolve().then(async () => { await this.closeProcess(); });
@@ -935,24 +1048,68 @@ export class MuseHost {
   }
 }
 
-export async function discoverMuseCatalog(signal?: AbortSignal, options?: {afterLogin: string}) {
+export async function queryMuseModels(ready: Connection | Promise<Connection>, signal?: AbortSignal, guard?: () => void, sessionId?: string) {
+  // Discovery may still be awaiting SDK initialization. Only the resolved
+  // connection can be used, with fresh admission on both sides of its I/O.
+  const connection = ready instanceof Promise ? await ready : ready;
+  const check = () => {
+    signal?.throwIfAborted();
+    if (museCatalogueOverride()) throw new Error("Muse catalogue route override is unverified");
+    guard?.();
+  };
+  const request = guardMuseConnection(connection, check).request;
+  let catalog;
+  try { catalog = await request("model/list", sessionId ? { sessionId } : {}); }
+  catch (error) {
+    check();
+    // Only the official client's explicit sign-out is allowed to clear a list.
+    if (error instanceof MspError && /^not logged in(?: to Muse(?: Code)?)?\.?$/i.test(error.message.trim())) {
+      const signedOut = new Error("Muse is signed out");
+      signedOut.name = "MuseSignedOut";
+      throw signedOut;
+    }
+    // Keep typed denial evidence for our internal fence, but do not relay a
+    // raw vendor message through a catalogue notice or request refusal.
+    throw new Error("Official Muse model/list failed; no model request submitted", { cause: error });
+  }
+  check();
+  return catalog;
+}
+
+function admitMuseRoute(catalog: unknown, options: MuseHostOptions, requestedEffort?: string) {
+  const { valid } = museCatalogAssessment(catalog);
+  const selected = valid.find(row => row.modelId === options.model);
+  if (!selected) throw new Error("Selected usable model absent from official Muse model/list providerCatalog; no model request submitted");
+  resolveMuseEffort(requestedEffort, selected.variants, options.model);
+  const { contextWindow, maxTokens, requestedOutput } = options.selectedLimits ?? {};
+  if ((contextWindow !== undefined && contextWindow > selected.contextLimit) ||
+    (maxTokens !== undefined && maxTokens > selected.outputLimit) ||
+    (requestedOutput !== undefined && requestedOutput > selected.outputLimit))
+    throw new Error("Muse serving model limits changed; refresh the picker before submitting a request");
+  return selected;
+}
+
+export async function discoverMuseCatalog(signal?: AbortSignal, options?: {afterLogin: string}, guard?: () => void) {
   // An explicit login can read its catalogue without enabling model turns in Pi.
   const launch=launchOptions({cwd:process.cwd(),tools:["read"],promptMode:"none",binary:options?.afterLogin}, Boolean(options));
   const root = await createVendorRoot("pi-muse-discovery-");
   const env = vendorProcessEnv(options ? {...launch.env, MUSE_NO_AUTO_UPDATE:"1"} : launch.env, root, "inherited");
   let handshake: ReturnType<typeof spawnMspConnection> | undefined;
   const abort = () => { void handshake?.close().catch(() => undefined); };
+  const check = () => { signal?.throwIfAborted(); guard?.(); };
   try {
-    await qualifyMuseVersion(launch.command, env, signal);
+    await qualifyMuseVersion(launch.command, env, signal, check);
+    check();
     if (!options) await seedVendorCatalogue(launch.env, root);
-    signal?.throwIfAborted();
-    handshake = spawnMspConnection({...launch, env});
+    const spawnOptions = { ...launch, env };
+    check();
+    handshake = spawnMspConnection(spawnOptions);
     signal?.addEventListener("abort", abort, {once:true});
-    const spawned = await handshake.initialize({ clientInfo: { name: "pi_muse_tether", version: "0.2.0" },
-      capabilities: { requestedCapabilities: ["sessionMcp"], userInputDialogs: false } });
-    const catalog = await spawned.connection.request("model/list", {});
-    signal?.throwIfAborted();
-    return catalog as typeof catalog & {models:any[]};
+    const init: Parameters<typeof handshake.initialize>[0] = { clientInfo: { name: "pi_muse_tether", version: "0.2.0" },
+      capabilities: { requestedCapabilities: ["sessionMcp"], userInputDialogs: false } };
+    const initialize = handshake.initialize.bind(handshake);
+    check();
+    return await queryMuseModels(initialize(init).then(spawned => spawned.connection), signal, check);
   } catch (error) {
     if (handshake && policyDenial(error)) policyLatch="Muse nonretryable provider refusal latched; account-owner review required";
     throw error;
@@ -966,8 +1123,8 @@ export async function discoverMuseCatalog(signal?: AbortSignal, options?: {after
 export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> {
   let launch = museLaunchOptions(options); // preflight BEFORE filesystem/process work
   options = {...options, binary:launch.command, clientBuild:clientBuildLabel(launch.command)};
-  options.signal?.throwIfAborted();
-  const catalogueBefore = options.echo ? undefined : await catalogueIdentity(launch.command);
+  const check = () => { options.signal?.throwIfAborted(); options.assertCatalogueReady?.(); };
+  check();
   // One canonical root owns vendor materialization, settings, trust, login
   // link and the raw/coding workspace. Inventory and serve see the same roots.
   const home = await createVendorRoot("pi-muse-host-");
@@ -984,7 +1141,8 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
     await rm(home,{recursive:true,force:true});
   };
   try {
-    const versions = await qualifyMuseVersion(launch.command, env, options.signal);
+    const versions = await qualifyMuseVersion(launch.command, env, options.signal, check);
+    check();
     options={...options,clientBuild:clientBuildLabel(launch.command)};
     if (options.qualificationProbe && !process.env.PI_MUSE_TETHER_QUALIFICATION_REAL_CONFIG) throw new Error("Qualification probe requires the isolated opt-in worker");
     let batchReason:string|undefined;
@@ -994,11 +1152,14 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
       if (!eligible.qualified) { batchReason=eligible.reason; options={...options,toolBatches:false}; }
     }
     if (!options.toolBatches && !options.echo) launch = {...launch, args:[...(launch.args ?? []), "--config", "run.parallel_tool_calls=false"]};
-    if (options.privatePrompt) {
-      await writePromptSettings(home, options.privatePrompt.systemPrompt, options.tools, options.privatePrompt.skillsOff, options.promptMode === "append" ? "append" : "replace", options.nativeSearch);
+    const privatePrompt = options.privatePrompt;
+    if (privatePrompt) {
+      await writePromptSettings(home, privatePrompt.systemPrompt, options.tools, privatePrompt.skillsOff, options.promptMode === "append" ? "append" : "replace", options.nativeSearch);
+      check();
       options = {...options, privateWorkspace: privateWorkspace(home)};
       if(!options.echo){
         const verify=await linkHostLogin(home,launch.env?.XDG_CONFIG_HOME??join(homedir(),".config"));
+        check();
         verifyLogin=async()=>{
           const metadata=await verify();
           if(metadata.realMetadataChanged)host?.ledger.record("auth_metadata_change",{metadata});
@@ -1006,17 +1167,19 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
           return metadata;
         };
       }
-      const skills=options.privatePrompt.skillsOff??await discoverSkillsOff(launch.command,options.cwd,env,options.signal);
+      const skills=privatePrompt.skillsOff??await discoverSkillsOff(launch.command,options.cwd,env,options.signal,check);
+      check();
       // Inventory is finished before the model host starts. Only this generation
       // can see this settings path; auxiliary summaries stage their own files.
       const pi = privatePiMcp(options);
-      const settings = promptSettings(options.privatePrompt.systemPrompt,options.tools,skills,options.promptMode === "append" ? "append" : "replace", options.nativeSearch);
+      const settings = promptSettings(privatePrompt.systemPrompt,options.tools,skills,options.promptMode === "append" ? "append" : "replace", options.nativeSearch);
       await writeFile(join(home,"config/muse/settings.json"),JSON.stringify({
         ...settings, ...(pi ? {mcp_servers:{pi}} : {}),
       }),{mode:0o600});
     }
-    options.signal?.throwIfAborted();
-    handshake = spawnMspConnection({ ...launch, env });
+    const spawnOptions = { ...launch, env };
+    check();
+    handshake = spawnMspConnection(spawnOptions);
     options.signal?.addEventListener("abort", abortOpen, { once: true });
     if (options.signal?.aborted) abortOpen();
     // Capture frames from process birth, not just session/start. Never await a receipt.
@@ -1030,8 +1193,12 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
       held.push({ method: request.method === "userInput/request" ? "userInput/requested" : request.method, params: request.params });
       return {};
     });
-    const spawned = await handshake.initialize({ clientInfo: { name: "pi_muse_tether", version: "0.2.0" },
-      capabilities: { requestedCapabilities: ["sessionMcp",...(options.toolBatches?["rawLog"]:[])], userInputDialogs: false, ...((options.privatePrompt||options.toolBatches||Object.keys(options.mcpServers??{}).length)?{experimentalApi:true}:{}) } });
+    const init: Parameters<typeof handshake.initialize>[0] = { clientInfo: { name: "pi_muse_tether", version: "0.2.0" },
+      capabilities: { requestedCapabilities: ["sessionMcp",...(options.toolBatches?["rawLog"]:[])], userInputDialogs: false, ...((options.privatePrompt||options.toolBatches||Object.keys(options.mcpServers??{}).length)?{experimentalApi:true}:{}) } };
+    const initialize = handshake.initialize.bind(handshake);
+    check();
+    const spawned = await initialize(init);
+    check();
     if (options.nativeSearch && spawned.initializeResult.experimentalApi !== true)
       throw new Error("Muse native search requires experimental MSP search projection; no prompt was sent.");
     if (options.privatePrompt && options.promptMode === "replace" && spawned.initializeResult.experimentalApi === false) {
@@ -1051,16 +1218,14 @@ export async function openMuseHost(options: MuseHostOptions): Promise<MuseHost> 
       options = {...options, toolBatches:false};
     }
     if (!options.echo) {
-      const catalog = await spawned.connection.request("model/list", {});
-      await refreshCatalogueFromHost(catalogueBefore,launch.command,catalog);
-      const selected = museCatalogAssessment(catalog).valid.find((m) => m.modelId === options.model);
-      if (!selected) throw new Error("Selected usable model absent from official Muse model/list providerCatalog");
+      const catalog = await queryMuseModels(spawned.connection, options.signal, check);
+      const selected = admitMuseRoute(catalog, options, options.requestedEffort);
       options = {...options, catalogueEfforts: [...selected.variants]};
     }
     host = new MuseHost(spawned.connection, spawned.initializeResult, {...options,verifyLogin,versions}, async () => {
       try { await spawned.close(); } finally { await cleanup(); }
     });
-    host.ledger.record("client_route",{build:options.clientBuild,...versions,
+    host.ledger.record("client_route",{build:host.clientBuild,...versions,
       versionPolicy:isNewerThanTestedCli(versions.client) ? "continuing, not yet qualified" : "within tested version range",
       promptMode:options.promptMode, toolMode:host.batches ? "parallel" : "sequential"});
     if (batchReason) host.degradeBatches(batchReason);

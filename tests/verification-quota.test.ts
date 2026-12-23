@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect } from "vitest";
 import ts from "typescript";
-import { quotaPayload, quotaExhausted, quotaStatusLine } from "../src/rate-limit.js";
+import { quotaPayload, quotaMeterFull, quotaStatusLine } from "../src/rate-limit.js";
 import { refusal } from "../scripts/live-safety.mjs";
 
 // Exercise the actual driver's quota function, with only its account/transport
@@ -17,13 +17,13 @@ function driver(result: unknown) {
   const code = ts.transpileModule(source.slice(start, end), {
     compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
   }).outputText;
-  const run = new Function("out", "log", "denied", "existsSync", "museLaunchOptions", "qualifyMuseVersion", "spawnMspConnection", "env", "quotaPayload", "quotaExhausted", 'const offline = false;\n' + code + '\nreturn quota("seed");');
+  const run = new Function("out", "log", "denied", "existsSync", "museLaunchOptions", "qualifyMuseVersion", "spawnMspConnection", "env", "quotaPayload", "quotaMeterFull", 'const offline = false;\n' + code + '\nreturn quota("seed");');
   const promise = run("synthetic", async (row: any) => { rows.push(row); },
     (value: any) => { const hit = refusal(value); if (hit) stops.push(hit); return !!hit; },
     () => false, () => ({ command: "NEVER-SPAWNED", env: {} }), async () => {},
     () => ({ initialize: async () => ({ connection: { request: async (method: string) => {
       expect(method).toBe("usage/read"); return result;
-    } } }), close: async () => { closed++; } }), {}, quotaPayload, quotaExhausted);
+    } } }), close: async () => { closed++; } }), {}, quotaPayload, quotaMeterFull);
   return { promise, rows, stops, closed: () => closed };
 }
 describe("Verification quota preflight offline seeds", () => {

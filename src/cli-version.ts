@@ -55,6 +55,7 @@ export async function qualifyMuseVersion(
   binary: string,
   env: NodeJS.ProcessEnv,
   signal?: AbortSignal,
+  check?: () => void,
 ) {
   const entry = createRequire(import.meta.url).resolve("@muse-code/sdk");
   const sdk = JSON.parse(
@@ -66,10 +67,11 @@ export async function qualifyMuseVersion(
   const key = identity && JSON.stringify([identity, sdk]);
   const cached = key && versionCache.get(key);
   if (cached) return assertQualifiedVersions(cached, sdk, env);
-  const { stdout } = await promisify(execFile)(binary, ["--version"], {
-    env,
-    signal,
-  });
+  const run = promisify(execFile);
+  const args = ["--version"];
+  const options = { env, signal };
+  check?.();
+  const { stdout } = await run(binary, args, options);
   const result = assertQualifiedVersions(stdout, sdk, env);
   signal?.throwIfAborted();
   if (key && identity === await binaryIdentity(binary)) versionCache.set(key, stdout);

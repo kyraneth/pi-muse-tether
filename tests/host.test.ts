@@ -5,7 +5,9 @@ import { readFileSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { Connection, Session, type DuplexTransport } from "@muse-code/sdk";
-import { MuseHost, openMuseHost, museLaunchOptions,
+import { createCatalogProvider } from "pi-tether-core/catalog";
+import { guardMuseConnection, latchMuseAdmission } from "../src/msp-send.ts";
+import { MuseHost, openMuseHost, museLaunchOptions, queryMuseModels,
   type MuseHostOptions, type MuseHostEvent, type MuseFrame } from "../src/host.ts";
 
 // An inherited live opt-in must never turn an offline test into paid inference.
@@ -30,9 +32,11 @@ class Frames implements AsyncIterable<string> {
   }
 }
 
-function fixture(extra: Partial<MuseHostOptions> = {}, beforeOpen?: (f: ReturnType<typeof fixture>) => void, queued = false) {
+function fixture(extra: Partial<MuseHostOptions> = {}, beforeOpen?: (f: ReturnType<typeof fixture>) => void, queued = false,
+  observe?: { state(): string; onCall?(method: string): void; onWrite?(frame: Wire): Wire | undefined }) {
   const incoming = new Frames();
   const writes: Wire[] = [];
+  const calls: Wire[] = [];
   let turn = 0;
   let session!: Session;
   const waits: { predicate: (frame: Wire) => boolean; resolve: (frame: Wire) => void }[] = [];
@@ -41,7 +45,9 @@ function fixture(extra: Partial<MuseHostOptions> = {}, beforeOpen?: (f: ReturnTy
     incoming,
     async write(chunk) {
       const frame = JSON.parse(chunk);
-      writes.push(frame);
+      writes.push(observe ? { ...frame, admission: observe.state() } : frame);
+      const answer = observe?.onWrite?.(frame);
+      if (answer) { incoming.push({ jsonrpc: "2.0", id: frame.id, ...answer }); return; }
       for (const waiter of [...waits]) if (waiter.predicate(frame)) {
         waits.splice(waits.indexOf(waiter), 1); waiter.resolve(frame);
       }
@@ -74,12 +80,21 @@ function fixture(extra: Partial<MuseHostOptions> = {}, beforeOpen?: (f: ReturnTy
     },
     close() { incoming.end(); },
   };
-  const connection = new Connection(transport);
+  const sdk = new Connection(transport);
+  const connection = observe ? new Proxy(sdk, { get(target, key) {
+    if (key === "request" || key === "command") return (method: string, ...args: any[]) => {
+      calls.push({ method, admission: observe.state() });
+      observe.onCall?.(method);
+      return (target[key] as Function).call(target, method, ...args);
+    };
+    const value = Reflect.get(target, key, target);
+    return typeof value === "function" ? value.bind(target) : value;
+  } }) : sdk;
   const events: MuseHostEvent[] = [];
   const host = new MuseHost(connection, initialized, options({ ...extra, onEvent: (event) => {
     events.push(event); extra.onEvent?.(event);
   } }), () => connection.close(), (opts) => (session = new Session(opts)));
-  const result = { host, events, writes, incoming, connection, reply,
+  const result = { host, events, writes, calls, incoming, connection, reply,
     get session() { return session; },
     waitWrite(predicate: (frame: Wire) => boolean): Promise<Wire> {
       const existing = writes.find(predicate);
@@ -103,6 +118,156 @@ function approval(turnId: string, extra: Wire = {}): Wire {
 function frame(method: string, params: Wire = {}): MuseFrame {
   return { method, params: { sessionId: "server-session", sourceRange: {}, viewCursor: "20", ...params } };
 }
+
+function changingRegistry() {
+  let state: "clean" | "stale" | "lost" = "clean";
+  const baseUrl = "local-fixture";
+  const handle = createCatalogProvider({ id: "local-muse-fixture", api: "fixture-msp", baseUrl,
+    auth: { apiKey: { name: "Fixture", check: async () => ({ source: "fixture", type: "api_key" }), resolve: async () => ({ auth: {} }) } },
+    stream: () => { throw Error("unused"); }, streamSimple: () => { throw Error("unused"); },
+    query: async () => ({ reply: { kind: "failed", reason: "unavailable" } }),
+    readback: () => state === "lost" ? undefined : { baseUrl: state === "clean" ? baseUrl : "other-local-fixture", rows: [] },
+  });
+  const check = latchMuseAdmission(() => {
+    const result = handle.checkAdmission({ baseUrl });
+    if (!result.admitted) throw new Error(`fresh refusal: ${result.reason}`);
+  });
+  return { check, state: () => state, set: (value: typeof state) => { state = value; }, handle };
+}
+const boundary = (rows: Wire[], method: string) => rows.filter(row => row.method === method).map(row => row.admission);
+const overloaded = { error: { code: -32001, message: "fixture overloaded", data: { kind: "overloaded" } } };
+
+test("rev16 discovery and adopter retry wait for SDK readiness, check fresh and latch refusal", async () => {
+  for (const retry of [false, true]) {
+    const r = changingRegistry();
+    let answer = retry ? overloaded : { result: {} };
+    const f = fixture({}, undefined, false, { state: r.state, onWrite(frame) { if (frame.method === "model/list") return answer; } });
+    try {
+      if (retry) await assert.rejects(queryMuseModels(f.connection, undefined, r.check), /Official Muse model\/list failed/);
+      answer = { result: {} };
+      const ready = Promise.resolve().then(() => { r.set("stale"); return f.connection; });
+      const result = await queryMuseModels(ready, undefined, r.check).then(() => "sent", error => error.message);
+      assert.deepEqual(boundary(f.calls, "model/list"), retry ? ["clean"] : [], "unexpected public discovery/retry invocation");
+      assert.deepEqual(boundary(f.writes, "model/list"), retry ? ["clean"] : [], "unexpected discovery/retry write");
+      assert.match(result, /fresh refusal: overlay/);
+      r.set("clean");
+      await assert.rejects(queryMuseModels(f.connection, undefined, r.check), /fresh refusal: overlay/);
+      assert.equal(boundary(f.calls, "model/list").length, retry ? 1 : 0, "recovery cannot reopen this request's latched refusal");
+    } finally { await f.connection.close(); }
+  }
+});
+
+test("rev16 the turn boundary follows its final pre-turn await; no allowance query", async () => {
+  const r = changingRegistry();
+  // Only constructor validation sees the live opt-in; its transport is the
+  // in-memory SDK fixture, never a spawned client. Allowance is advisory, so
+  // the last await before turn/start is the login check, not a quota read.
+  process.env.PI_MUSE_TETHER_LIVE = "1";
+  const f = (() => {
+    try { return fixture({ echo: false, assertCatalogueReady: r.check, verifyLogin: async () => { r.set("stale"); return {} as any; } },
+      undefined, false, { state: r.state }); }
+    finally { delete process.env.PI_MUSE_TETHER_LIVE; }
+  })();
+  try {
+    await f.host.open();
+    const result = await f.host.submitInput("fixture").then(() => "sent", error => error.message);
+    assert.equal(f.writes.filter(frame => frame.method === "usage/read").length, 0, "no pre-turn allowance query");
+    assert.deepEqual(boundary(f.calls, "turn/start"), [], "unexpected public turn invocation after the final await");
+    assert.deepEqual(boundary(f.writes, "turn/start"), [], "unexpected turn write after the final await");
+    assert.match(result, /fresh refusal: overlay/);
+  } finally { await f.host.close(); }
+});
+
+test("rev16 SDK queue can write after a clean public turn call; no second admission or redirection is claimed", async () => {
+  for (const changeInQueue of [false, true]) {
+    const r = changingRegistry();
+    const f = fixture({ assertCatalogueReady: r.check }, undefined, false, { state: r.state, onCall(method) {
+      if (changeInQueue && method === "turn/start") queueMicrotask(() => r.set("stale"));
+    } });
+    try {
+      await f.host.open();
+      await f.host.submitInput("fixture");
+      assert.deepEqual(boundary(f.calls, "turn/start"), ["clean"]);
+      assert.deepEqual(boundary(f.writes, "turn/start"), [changeInQueue ? "stale" : "clean"]);
+    } finally { await f.host.close(); }
+  }
+});
+
+test("rev16 retryable session/start yields one SDK call and exactly one write", async () => {
+  const r = changingRegistry();
+  let writes = 0;
+  const f = fixture({ assertCatalogueReady: r.check }, undefined, false, { state: r.state, onWrite(frame) {
+    if (frame.method !== "session/start" || writes++ !== 0) return;
+    r.set("stale");
+    return overloaded;
+  } });
+  try {
+    const result = await f.host.open().then(() => "opened", error => error.message);
+    assert.deepEqual(boundary(f.calls, "session/start"), ["clean"]);
+    assert.deepEqual(boundary(f.writes, "session/start"), ["clean"], "SDK must not issue its internal retry");
+    assert.match(result, /fixture overloaded/);
+  } finally { await f.host.close(); }
+});
+
+test("retryable turn/steer is submitted once and does not replay", async () => {
+  const r = changingRegistry();
+  const f = fixture({ assertCatalogueReady: r.check }, undefined, false, {
+    state: r.state, onWrite(frame) { if (frame.method === "turn/steer") return overloaded; },
+  });
+  try {
+    await f.host.open();
+    await f.host.submitInput("fixture turn");
+    assert.equal((await f.host.steerInput("fixture steer")).status, "refused");
+    assert.deepEqual(boundary(f.calls, "turn/steer"), ["clean"]);
+    assert.deepEqual(boundary(f.writes, "turn/steer"), ["clean"], "SDK must not replay a refused steer");
+  } finally { await f.host.close(); }
+});
+
+test("rawLog setup propagates fresh admission refusal rather than degrading and opening", async () => {
+  const r = changingRegistry();
+  const f = fixture({ toolBatches: true, assertCatalogueReady: r.check }, undefined, false, {
+    state: r.state, onWrite(frame) { if (frame.method === "log/streams") r.set("stale"); },
+  });
+  try {
+    await assert.rejects(f.host.open(), /fresh refusal: overlay/);
+    assert.deepEqual(boundary(f.calls, "log/streams"), ["clean"]);
+    assert.deepEqual(boundary(f.writes, "log/streams"), ["clean"]);
+    assert.deepEqual(boundary(f.calls, "log/subscribe"), []);
+    assert.deepEqual(boundary(f.writes, "log/subscribe"), []);
+    assert.ok(!f.events.some(event => event.kind === "degraded"), "an admission refusal is not an unsupported feature");
+  } finally { await f.host.close(); }
+});
+
+test("rev16 getter spread control: plain snapshots precede the final check", async () => {
+  for (const safe of [false, true]) {
+    const r = changingRegistry();
+    const f = fixture({}, undefined, false, { state: r.state });
+    const source = { get sessionId() { r.set("stale"); return "fixture"; } };
+    try {
+      const result = safe
+        ? await guardMuseConnection(f.connection, r.check).request("test/barrier", source).then(() => "sent", error => error.message)
+        : (r.check(), await f.connection.request("test/barrier", { ...source }), "sent");
+      assert.deepEqual(boundary(f.calls, "test/barrier"), safe ? [] : ["stale"], "SDK invocation after re-entrant argument preparation");
+      assert.deepEqual(boundary(f.writes, "test/barrier"), safe ? [] : ["stale"]);
+      if (safe) assert.match(result, /fresh refusal: overlay/);
+    } finally { await f.connection.close(); }
+  }
+});
+
+test("rev16 pending and lost-readback discovery refuse before invoking the SDK", async () => {
+  for (const priorClean of [false, true]) {
+    const r = changingRegistry();
+    if (priorClean) r.check();
+    r.set("lost");
+    const f = fixture({}, undefined, false, { state: r.state });
+    try {
+      await assert.rejects(queryMuseModels(f.connection, undefined, r.check), priorClean ? /unverified/ : /pending/);
+      assert.deepEqual(f.calls, []);
+      assert.deepEqual(f.writes, []);
+      assert.equal(r.handle.overlay().status, priorClean ? "refused" : "pending");
+    } finally { await f.connection.close(); }
+  }
+});
 
 // No process or filesystem side effect can precede these preflight refusals.
 test("pre-spawn gates and immutable official launch recipe", async () => {

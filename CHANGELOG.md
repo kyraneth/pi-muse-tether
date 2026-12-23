@@ -4,6 +4,25 @@
 
 - When Pi adds tools during a turn, such as through `tool_search`, the turn now continues with the tools Muse already has instead of failing with “Muse binding changed during unfinished work”. Muse gets the new tools with your next message.
 
+## 0.3.1
+
+- Steering a Muse-backed turn right after a tool call no longer loses the next tool's result. Before, Muse could replace it with “Tool call continues in the background.” and Pi stopped the turn. Pi now sends the steer first and hands back tool results only once Muse has answered it. Pi still never accepts that placeholder as a tool result.
+- If Muse refuses the steer, the tool results still go through. Pi shows a notice and sends the steer once as the next turn, with the same reasoning level and limits. If the turn ends first on an abort, an error or a refusal that stops it, Pi reports the steer as undelivered. If Pi can't tell whether Muse received a steer, it warns you and never resends it.
+- If passing a Muse tool call to Pi or reading back a stored tool result fails, the turn now ends with a visible error instead of waiting forever.
+
+## 0.3.0
+
+- Discover Muse models from Pi’s picker or with `/muse-doctor refresh`. Pi remembers the last list without launching Muse at startup. Models missing from a refresh stay marked until you confirm their removal; unavailable models or reasoning levels are refused before sending.
+- `/muse-login` publishes the new model list after sign-in. Unknown API prices remain unknown in the picker and in usage records.
+- Run `/tether-usage pi-muse-tether` to see the last observed allowance, or add `refresh` to ask Muse for a fresh reading. A full meter warns instead of blocking; an actual refusal from Muse still stops the request.
+- Pi’s context size follows the final model step, not the sum of all steps in a reply. The usage record still shows the reply’s estimated spend across observed steps. Uses `pi-tether-core` 0.1.7.
+- No sign-in or settings changes are expected when upgrading. The old `~/.cache/pi-muse-tether/catalogue.json` is left untouched and unused.
+
+## 0.2.13
+
+- Keep turns running when Muse 1.5.x cuts a large tool result. Pi reports which tool was cut and how much Muse showed and omitted, and keeps the full result in the session journal.
+- Make the installed-package smoke test work from a fresh npm cache.
+
 ## 0.2.12
 
 - Keep the npm description, README tagline and release card in sync with how the connector handles Pi’s prompt, tools and history. Update the shared core dependency to 0.1.4.

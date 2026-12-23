@@ -5,12 +5,12 @@ import {
 } from "@earendil-works/pi-ai";
 import { convertToLlm } from "@earendil-works/pi-coding-agent";
 import { museEffort, thinkingFrame } from "./thinking-config.js";
-import { assertToolResultVerifiable, toolResultReceipt, readStoredToolOutput, UnverifiedTruncatedView } from "./tool-result-receipt.js";
+import { assertToolResultVerifiable, hasToolBackground, toolResultReceipt, readStoredToolOutput, ToolResultProjectionMismatch, UnverifiedTruncatedView } from "./tool-result-receipt.js";
 import { museCurrentInput, museReplayInput } from "./image-input.js";
 import { PI_SUMMARY_SYSTEM, planMuseTurns, summaryReplay } from "./turn-plan.js";
 import type { PlanEpisode } from "./request-ledger.js";
 import { currentUserStart } from "./history.js";
-import { applyMuseUsage, initMuseUsage } from "./usage.js";
+import { applyMuseUsage, initMuseUsage, usageIdentity } from "./usage.js";
 import { isNewerThanTestedCli } from "./cli-version.js";
 import { randomUUID } from "node:crypto";
 import { publishRetryStatus, publishRedactionStatus } from "./retry-status.js";
@@ -25,7 +25,7 @@ import {
   type BridgeInvocation,
   type BridgeResult,
 } from "pi-tether-core/mcp/bridge";
-import { openMuseHost, type MuseHost, type MuseHostEvent } from "./host.js";
+import { openMuseHost, type MuseHost, type MuseHostEvent, type SteerIdentity } from "./host.js";
 import { assertToolSchemasWithinEnumLimit } from "./tool-schema.js";
 import type { MuseHostOptions } from "./host.js";
 import { NATIVE_SEARCH_TOOL, nativeSearchRequested, strictMuse, nativeSearchRefusal, type NativeSearchSurface } from "./native-search.js";
@@ -113,6 +113,8 @@ let sessionManager: any;
 let searchSurface: NativeSearchSurface | undefined;
 let replayNotice: ((stages: number) => void) | undefined;
 let toolResultNotice: ((message: string) => void) | undefined;
+type Observations = Pick<MuseHostOptions, "onQuotaPush" | "onProviderFact">;
+let observations: Observations | undefined;
 let parking = true;
 let compactionPermit: { manager:any; boundary:string; hash:string; overflow:boolean } | undefined;
 /** Only Pi's committed automatic compaction authorizes a fresh mid-turn import.
@@ -129,11 +131,13 @@ async function committedCompaction(event:any) {
   if (!projected || sessionManager !== manager || manager.getBranch().at(-1)?.id !== boundary.id) return;
   compactionPermit={manager,boundary:boundary.id,hash:historyHash(piContext({messages:convertToLlm(projected)}).messages),overflow:event.reason==="overflow"};
 }
-function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void, onToolResultNotice?: (message: string) => void) {
+function setSessionManager(manager: any, canPark = true, search?: NativeSearchSurface, onReplay?: (stages: number) => void,
+    onToolResultNotice?: (message: string) => void, nextObservations?: Observations) {
   sessionManager = manager;
   searchSurface = search;
   replayNotice = onReplay;
   toolResultNotice = onToolResultNotice;
+  observations = nextObservations;
   parking = canPark;
 }
 type Episode = {
@@ -175,9 +179,14 @@ type Binding = {
   batchSpec?: Array<{callId:string;name:string;args:Record<string,unknown>;piCallId:string;verified?:boolean;nativeTimedOut?:boolean;nativeStart?:{itemId:string;turnId:string;recordedAt:string};journal?:{entryId:string;response:BridgeResult}}>; 
   tools: Array<{name:string;description:string;inputSchema:any}>;
   approvalHolds: Map<string,{approvalId:string;requirement:string;ready:boolean;promise:Promise<void>;resolve:()=>void;reject:(error:Error)=>void}>;
-  steeringPending?: boolean;
-  deferredTerminal?: any;
-  receiptsDone?:()=>void;
+  turnOptions: { reasoning?: string; selectedLimits: MuseHostOptions["selectedLimits"] };
+  steerAttempt?: { identity?: SteerIdentity };
+  continuationPending?: boolean;
+  heldSteers?: any[];
+  fallbackSubmitting?: boolean;
+  deferredTerminal?: Extract<MuseHostEvent, { kind: "terminal" }>;
+  gatedTransportFence?: string;
+  backgroundedCalls?: Set<string>;
   verifyingReceipt?: Promise<void>;
   batchSurfaced: boolean;
   turnSignal?: AbortSignal;
@@ -221,7 +230,7 @@ function message(model: any): any {
   const output: any = {
     role: "assistant",
     content: [],
-    api: "pi-muse-tether",
+    api: model.api ?? "pi-muse-tether",
     provider: model.provider,
     model: model.id,
     ...museResponseIdentity(model.id),
@@ -237,13 +246,14 @@ function message(model: any): any {
 }
 function textDelta(e: Episode, item: {index?:number}, delta: string) {
   if (!delta) return;
-  if (item.index === undefined) {
-    item.index=e.output.content.length;
+  let index = item.index;
+  if (index === undefined) {
+    item.index = index = Number(e.output.content.length);
     e.output.content.push({type:"text",text:""});
-    e.stream.push({type:"text_start",contentIndex:item.index,partial:e.output});
+    e.stream.push({type:"text_start",contentIndex:index,partial:e.output});
   }
-  e.output.content[item.index].text += delta;
-  e.stream.push({type:"text_delta",contentIndex:item.index,delta,partial:e.output});
+  e.output.content[index].text += delta;
+  e.stream.push({type:"text_delta",contentIndex:index,delta,partial:e.output});
 }
 function endText(e: Episode, item: {index?:number;closed?:boolean}) {
   if (item.closed) return;
@@ -279,24 +289,54 @@ function translateVisible(e: Episode, frame: any) {
   }
   thinkingFrame(e.output,e.stream,frame,e.thinking);
 }
+const BACKGROUND_PLACEHOLDER = "Tool call continues in the background.";
+function notice(b: Binding, message: string) {
+  const text = `[pi-muse-tether] ${message}`;
+  if (sessionManager === b.manager && toolResultNotice) {
+    try { toolResultNotice(text); return; } catch { /* The owning Pi UI may be gone. */ }
+  }
+  try { console.warn(text); } catch { /* An output sink must not block turn retirement. */ }
+}
+function unknownSteer(b: Binding, identity?: SteerIdentity) {
+  try { b.host?.ledger?.record("steer_outcome_unknown", { ...identity }); } catch { /* Still tell Pi. */ }
+  notice(b, "Muse did not confirm the steer. It may not have been seen; it will not be resent.");
+}
+function reportStoppedSteering(b: Binding) {
+  if (b.steerAttempt?.identity) unknownSteer(b, b.steerAttempt.identity);
+  if (b.heldSteers?.length || b.steerAttempt && !b.steerAttempt.identity || b.fallbackSubmitting) {
+    try { b.host?.ledger?.record("steer_deferred_stopped", { fallbackSubmissionUnconfirmed: b.fallbackSubmitting === true }); } catch { /* Still tell Pi. */ }
+    notice(b, b.fallbackSubmitting ? "The delayed steer's next turn was not confirmed; it will not be resent."
+      : "Muse stopped before the held steer could be delivered. It was not sent.");
+  }
+  b.steerAttempt = undefined;
+  b.heldSteers = undefined;
+  b.fallbackSubmitting = false;
+}
+function resumeTerminal(b: Binding) {
+  const terminal = b.deferredTerminal;
+  b.deferredTerminal = undefined;
+  if (terminal) emitFrame(b, terminal);
+}
 async function closeBinding(b: Binding, cause?: string) {
-  publishRetryStatus(b);
   if (b.closed) return b.closing;
   b.closed = true;
+  try { publishRetryStatus(b); } catch { /* Observers cannot prevent close. */ }
+  reportStoppedSteering(b);
   if (cause && !b.auxiliary && (b.plan || b.host && b.host.retrySafe !== true) && (!b.episode?.ended || b.batch))
     retryBlocks.set(b.key, { hash: b.requestHash, reason: cause });
   // Retain ownership until cleanup really finishes. Mark the host closing
   // before releasing approval waiters or aborting startup.
-  const closingHost = b.host?.close(cause === "Request aborted" ? "abort" : "close");
+  let closingHost: Promise<void> | undefined;
+  try { closingHost = b.host?.close(cause === "Request aborted" ? "abort" : "close"); } catch { /* Still settle Pi and retire the bridge. */ }
   void closingHost?.catch(() => undefined);
   b.abort.abort();
   b.detachTurnAbort?.();
   for (const hold of b.approvalHolds.values()) hold.reject(new Error("Muse approval hold: binding retired before delivery"));
   b.approvalHolds.clear();
-  b.receiptsDone?.(); b.receiptsDone=undefined;
   const e=b.episode;
   if(e&&!e.ended){
-    e.ended=true;e.detachAbort?.();finishVisible(e);
+    e.ended=true;e.detachAbort?.();
+    try { finishVisible(e); } catch { /* Report the abort even if a partial item cannot be closed. */ }
     if (b.auxiliary) e.output.content=[];
     e.output.stopReason="aborted";e.output.errorMessage=cause === "Request aborted" ? cause : "Muse binding retired";
     e.stream.push({type:"error",reason:"aborted",error:e.output});e.stream.end();
@@ -304,15 +344,17 @@ async function closeBinding(b: Binding, cause?: string) {
   b.closing=Promise.resolve().then(async()=>{
     try {
       // Keep the MCP descriptor alive until the opening host settles.
-      const closeHost = closingHost ?? (await b.opening?.catch(()=>undefined))?.close();
-      await Promise.allSettled([closeHost, b.bridge?.retire()]);
+      const closeHost = async () => closingHost ?? (await b.opening?.catch(()=>undefined))?.close();
+      await Promise.allSettled([closeHost(), b.bridge?.retire()]);
     } finally {if(bindings.get(b.key)===b)bindings.delete(b.key);}
   });
   return b.closing;
 }
 async function retireAll(reason = "retireAll", committedCut = false) {
   compactionPermit=undefined;
-  for (const b of bindings.values()) b.host?.ledger?.retire(reason);
+  for (const b of bindings.values()) {
+    try { b.host?.ledger?.retire(reason); } catch { /* Still retire every binding. */ }
+  }
   await Promise.allSettled([...bindings.values()].map(b=>closeBinding(b, committedCut ? undefined : reason)));
 }
 function fail(b: Binding, reason: string, definitelyUnsubmitted=false) {
@@ -323,7 +365,7 @@ function fail(b: Binding, reason: string, definitelyUnsubmitted=false) {
   if (e && !e.ended) {
     e.ended = true;
     e.detachAbort?.();
-    finishVisible(e);
+    try { finishVisible(e); } catch { /* Report the failure even if a partial item cannot be closed. */ }
     if (b.auxiliary) e.output.content=[]; // Do not expose an unverified summary as a result.
     e.output.stopReason = "error";
     e.output.errorMessage = reason;
@@ -347,7 +389,6 @@ const sequentialStarts = new WeakMap<Binding, Map<string,{itemId:string;turnId:s
 function settleBatch(b:Binding) {
   if (b.batchSpec?.every(c=>c.verified || c.nativeTimedOut)) {
     b.batch=undefined; b.batchSpec=undefined; b.batchSurfaced=false;
-    b.receiptsDone?.(); b.receiptsDone=undefined;
     const next = sequentialCalls.get(b)?.shift();
     if (next && !b.closed) surface(b, next);
   }
@@ -364,6 +405,11 @@ function terminalError(event:any, output:any) {
 }
 function emitFrame(b: Binding, event: any) {
   if (b.closed) return;
+  // Ingress, readback drains, and attach/resume all share the same failure owner.
+  try { applyFrame(b, event); }
+  catch (error) { if (!b.closed) fail(b, error instanceof Error ? error.message : String(error)); }
+}
+function applyFrame(b: Binding, event: any) {
   if (event.kind === "degraded" && event.feature === "rawLog") {
     // An approval may already be waiting for a committed frame that was lost.
     // Let its exact, validated MCP invocation enter the sequential queue; never
@@ -381,18 +427,27 @@ function emitFrame(b: Binding, event: any) {
     )
   ) {
     const p = event.frame.params ?? {};
-    for (const [id, r] of b.reservations)
-      if (
-        r.approvalId === p.approvalId &&
-        (canonical(p.currentRequirementId) !== r.requirement ||
-          (p.rawArgs !== undefined &&
-            canonical(JSON.parse(p.rawArgs)) !== canonical(r.args)))
-      )
-        b.reservations.delete(id);
+    for (const [id, r] of b.reservations) {
+      if (r.approvalId !== p.approvalId) continue;
+      let args;
+      try { if (p.rawArgs !== undefined) args = JSON.parse(p.rawArgs); }
+      catch { fail(b, "Muse approval update has malformed tool arguments"); return; }
+      if (canonical(p.currentRequirementId) !== r.requirement ||
+          (p.rawArgs !== undefined && canonical(args) !== canonical(r.args))) b.reservations.delete(id);
+    }
   }
   // A host failure is lifecycle state, even while Pi owns a suspended tool.
   // Never park it in the next episode's frame buffer.
-  if (event.kind === "fenced") { publishRetryStatus(b); fail(b,event.reason); return; }
+  if (event.kind === "fenced") {
+    // EOF can race the SDK's rejection of the steer. Let the already-admitted
+    // MCP handoff make its one attempt before retiring the broker (the native
+    // client may already be gone). Other fences, including policy, stay immediate.
+    if (b.steerAttempt?.identity && event.transportLost) {
+      b.gatedTransportFence = event.reason;
+      return;
+    }
+    fail(b,event.reason); return;
+  }
   if (event.kind === "terminal") publishRetryStatus(b);
   if (event.kind === "frame" && ["turn/retryScheduled","turn/modelRetryScheduled"].includes(event.frame.method)) {
     publishRetryStatus(b,event.frame.params); return;
@@ -422,6 +477,13 @@ function emitFrame(b: Binding, event: any) {
   if(event.kind==="frame") {
     const {method,params:p={}}=event.frame,item=p.item;
     const spec=item?.kind==="toolCall" ? b.batchSpec?.find(c=>c.callId===item.callId && !c.verified && !c.nativeTimedOut) : undefined;
+    if (item?.kind === "toolCall" && (spec || b.pending.has(item.callId) || b.reservations.has(item.callId))) {
+      if (method === "item/updated" && hasToolBackground(item)) (b.backgroundedCalls ??= new Set()).add(item.callId);
+      if (method === "item/completed" && (b.backgroundedCalls?.has(item.callId) || hasToolBackground(item) || item.visibleOutput === BACKGROUND_PLACEHOLDER)) {
+        fail(b, "Muse backgrounded Pi tool call; result consumption is unverified");
+        return;
+      }
+    }
     if (!spec && method === "item/started" && item?.kind === "toolCall") {
       const reservation=b.reservations.get(item.callId);
       if (reservation && item.tool === `mcp__pi__${reservation.name}`) {
@@ -458,10 +520,9 @@ function emitFrame(b: Binding, event: any) {
     return;
   }
   if (event.kind === "terminal") {
-    // A native terminal may arrive in the same ingress batch as the final
-    // receipt. Do not publish success before Pi's extra user context is
-    // confirmed by turn/steer. A completed target must fail loudly, not drop it.
-    if (b.steeringPending && event.status === "completed") { b.deferredTerminal=event; return; }
+    // An acknowledgement and the terminal can arrive in the same ingress batch.
+    // Don't publish success or launch a held steer before the admission resolves.
+    if ((b.continuationPending || b.fallbackSubmitting) && event.status === "completed") { b.deferredTerminal=event; return; }
     if (event.status !== "completed") {
       fail(b,terminalError(event,e.output));
       return;
@@ -472,6 +533,22 @@ function emitFrame(b: Binding, event: any) {
     }
     // A batch fully settled by native tool timeouts needs no receipt to retire.
     if (b.batch) { b.batch=undefined; b.batchSpec=undefined; b.batchSurfaced=false; }
+    b.backgroundedCalls?.clear();
+    if (b.heldSteers?.length) {
+      const input = museCurrentInput(b.heldSteers);
+      b.heldSteers = undefined;
+      b.fallbackSubmitting = true;
+      b.host?.ledger?.endEpisode();
+      b.host?.ledger?.beginEpisode("turn", b.plan);
+      // Only a verified successful terminal can open the next native turn.
+      // No new Pi prompt, no replay of the original request or tool results.
+      void b.host!.submitInput(input, b.turnOptions.reasoning, b.turnOptions.selectedLimits).then(() => {
+        if (b.closed) return;
+        b.fallbackSubmitting = false;
+        resumeTerminal(b);
+      }).catch(() => fail(b, "Muse could not confirm submission of the delayed steer; no replay"));
+      return;
+    }
     finishVisible(e);
     // Verified text is required; transport usage is never a completion gate.
     // Missing counters stay null with reason in the normalized record.
@@ -494,13 +571,19 @@ function emitFrame(b: Binding, event: any) {
       );
       return;
     }
-    e.ended = true;
-    e.detachAbort?.();
+    // A throwing journal/ledger projection must still have a live Pi episode
+    // for the ingress guard to fail.
     b.messages.push(structuredClone(e.output));
     b.messageHash = historyHash(b.messages);
     b.host?.ledger?.endEpisode();
+    e.ended = true;
+    e.detachAbort?.();
     const publish=()=>{e.stream.push({type:"done",reason:"stop",message:e.output});e.stream.end();};
-    if(!b.park)void closeBinding(b).then(publish);else publish();
+    if (!b.park) void closeBinding(b).then(publish, () => {
+      e.output.stopReason = "error";
+      e.output.errorMessage = "Muse failed to close the completed binding";
+      e.stream.push({type:"error",reason:"error",error:e.output});e.stream.end(e.output);
+    }); else publish();
     return;
   }
   if (event.kind === "tool-batch") {
@@ -530,25 +613,26 @@ function emitFrame(b: Binding, event: any) {
     p = frame.params ?? {};
   try { translateVisible(e,frame); } catch(error:any) { fail(b,error.message); return; }
   if (frame.method === "session/tokenUsage") {
-    // Occupancy-only observations (totalTokens without a usage object) are
-    // still transport info; only skip heartbeats carrying nothing at all.
-    if (!p.usage && p.totalTokens === undefined && p.promptTokens === undefined && p.cumulative === undefined) return;
-    const usageId = p.sourceRange?.last?.id ?? p.viewCursor;
-    if (typeof usageId !== "string") {
-      fail(b, "Muse usage has no unique native identity");
-      return;
-    }
-    if (b.usageIds.has(usageId)) return;
-    b.usageIds.add(usageId);
+    const usageId = usageIdentity(p);
+    // An identified request is a step even when it reports no counters.
+    // Unidentified notifications still need evidence to be worth retaining.
+    if (!usageId && !p.usage && p.totalTokens === undefined && p.promptTokens === undefined && p.cumulative === undefined) return;
+    if (usageId && b.usageIds.has(usageId)) return;
+    if (usageId) b.usageIds.add(usageId);
     const versions = b.host?.versions;
     try {
       applyMuseUsage(e.output, p, {
         requestId: usageId,
+        unattributed: !usageId,
         clientVersion: versions?.client ?? null,
         sdkVersion: versions?.sdk ?? null,
         versionVerified: versions ? !isNewerThanTestedCli(versions.client) : null,
       });
-    } catch(error:any) { fail(b,error.message); return; }
+    } catch {
+      // Do not turn malformed telemetry into a transport failure. Ingress
+      // still has its independently projected ledger evidence.
+      b.host?.ledger?.record("usage_projection_failed", { reason: "invalid_field" });
+    }
   }
   const item = p.item;
   if (
@@ -560,6 +644,7 @@ function emitFrame(b: Binding, event: any) {
     const r = pending.result!;
     const verify = (stored?: string) => {
       if (b.closed) return;
+      if (stored === BACKGROUND_PLACEHOLDER) throw new Error("Muse backgrounded Pi tool call; result consumption is unverified");
       if (item.tool !== `mcp__pi__${pending.invocation.name}` ||
           (item.args !== undefined && canonical(JSON.parse(item.args)) !== canonical(pending.invocation.arguments)))
         throw new Error("Muse tool result receipt invocation differs from pending MCP call");
@@ -568,8 +653,10 @@ function emitFrame(b: Binding, event: any) {
       let truncatedView: import("./tool-result-receipt.js").TruncatedView | undefined;
       let receipt: BridgeResult, unverifiedView: UnverifiedTruncatedView | undefined;
       try {
-        receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; });
+        receipt = toolResultReceipt(item, r, stored, spans => { redactions = spans; }, declared => { images = declared; }, view => { truncatedView = view; }, b.host?.clientBuild);
       } catch (error) {
+        if (error instanceof ToolResultProjectionMismatch)
+          b.host?.ledger?.record("tool_result_projection_mismatch", error.diagnostic);
         if (!(error instanceof UnverifiedTruncatedView) || strictMuse()) throw error;
         // This receipt proves neither the visible content nor the missing range.
         // Check the local MCP handoff identity only, and keep Pi's original result.
@@ -577,10 +664,13 @@ function emitFrame(b: Binding, event: any) {
         receipt = r;
       }
       const modelTruncated = truncatedView?.modelOutputTruncation;
+      const unverifiedBuild = modelTruncated?.buildQualification === "unverified";
       if (modelTruncated && strictMuse())
         throw new Error("PI_MUSE_TETHER_STRICT=1 refuses Muse model-output truncation");
+      const unverifiedBuildReason = unverifiedBuild ? `Muse no-save envelope not qualified on build ${modelTruncated.clientBuild}` : undefined;
       if (!b.bridge?.verifyContent(pending.invocation, receipt, unverifiedView
         ? {kind:"unknown", reason:unverifiedView.message}
+        : unverifiedBuildReason ? {kind:"unknown", reason:unverifiedBuildReason}
         : modelTruncated ? {kind:"declared-lossy", reason:"Muse no-save model-output truncation"} : undefined))
         throw new Error("Muse tool result mismatch");
       const spec=b.batchSpec?.find(c=>c.callId===item.callId);
@@ -588,14 +678,16 @@ function emitFrame(b: Binding, event: any) {
         source:{tool:pending.invocation.name, piJournalEntryId:spec?.journal?.entryId},
         outputRefAvailability:item.outputRef?.availability ?? "absent", exactModelConsumption:false};
       if (truncatedView) b.host?.ledger?.record("tool_result_truncated_view", {
-        ...receiptSource, view:truncatedView, evidence:"declared-lossy-view",
+        ...receiptSource, view:truncatedView, evidence:unverifiedBuild ? "unverified-client-build" : "declared-lossy-view",
       });
       if (unverifiedView) b.host?.ledger?.record("tool_result_unverified_view", {
         ...receiptSource, reason:unverifiedView.message, evidence:"unknown",
       });
       if (modelTruncated || unverifiedView) {
+        const shownBytes = modelTruncated && truncatedView
+          ? truncatedView.visibleBytes - modelTruncated.bannerBytes - (modelTruncated.footerBytes ?? 0) : undefined;
         const message = modelTruncated
-          ? "[pi-muse-tether] Muse dropped part of a tool result before displaying it; Pi retained the original."
+          ? `[pi-muse-tether] Muse showed ${shownBytes} bytes for ${pending.invocation.name}; ${truncatedView!.omittedByteLen} source bytes were omitted from the view. Pi retained the original. Page or filter to see more.${unverifiedBuildReason ? ` ${unverifiedBuildReason}.` : ""}`
           : "[pi-muse-tether] Muse's truncated tool result differs from Pi's original; what the model received is unverified.";
         if (sessionManager === b.manager && toolResultNotice) toolResultNotice(message);
         else console.warn(message);
@@ -627,10 +719,10 @@ function emitFrame(b: Binding, event: any) {
       b.verifyingReceipt = readStoredToolOutput(item, offset => {
         if (!b.host?.readToolOutput) throw new Error("Muse host cannot read item/outputRef");
         return b.host.readToolOutput(item, offset);
-      }).then(verify).catch(error => { if (!b.closed) fail(b, `Muse tool result receipt (call ${item.callId}, item ${item.itemId}): ${error.message}`); }).finally(() => {
+      }).then(verify).catch(error => { if (!b.closed) fail(b, `Muse tool result receipt (call ${item.callId}, item ${item.itemId}): ${error instanceof Error ? error.message : String(error)}`); }).finally(() => {
         b.verifyingReceipt=undefined;
         const events=b.buffered.splice(0);
-        for(const next of events)emitFrame(b,next);
+        for(const next of events)emitFrame(b,next); // The shared ingress guard fences on a drain error.
       });
     } else {
       try { verify(); } catch(error:any) { fail(b, `Muse tool result receipt (call ${item.callId}, item ${item.itemId}): ${error.message}`); }
@@ -701,11 +793,14 @@ function surface(b: Binding, inv: BridgeInvocation) {
   if(spec?.journal)deliverResult(b,spec);
   flushTools(b);
 }
-function deliverResult(b:Binding,spec:NonNullable<Binding["batchSpec"]>[number]) {
+function deliverResult(b:Binding,spec:NonNullable<Binding["batchSpec"]>[number], transportLost = false) {
   const pending=b.pending.get(spec.callId);
   if(!pending || !spec.journal || pending.result || b.closed)return;
-  pending.result=spec.journal.response;
-  b.bridge!.journalResult({...pending.invocation,journalEntryId:spec.journal.entryId,result:spec.journal.response});
+  const receipt=structuredClone({...pending.invocation,journalEntryId:spec.journal.entryId,result:spec.journal.response});
+  const deliver=b.bridge!.journalResult.bind(b.bridge);
+  if (!transportLost) b.host?.assertSpendReady?.();
+  deliver(receipt);
+  pending.result=receipt.result;
 }
 function flushTools(b: Binding) {
   const e=b.episode;
@@ -736,9 +831,9 @@ function flushTools(b: Binding) {
     partial: e.output,
   });
   }
-  e.ended = true;
   // Keep the turn signal attached while Pi executes tools / shows approval.
   b.host?.ledger?.endEpisode();
+  e.ended = true;
   e.stream.push({ type: "done", reason: "toolUse", message: e.output });
   e.stream.end();
 }
@@ -749,6 +844,8 @@ function streamEffective(model: any, input: any, options: any = {}) {
     refused.push({type:"error",reason:"error",error:output});refused.end();return refused;
   }
   const context = piContext(input);
+  const selectedLimits = { contextWindow: model.contextWindow, maxTokens: model.maxTokens, requestedOutput: options.maxTokens,
+    hasImages: Array.isArray(model.input) ? model.input.includes("image") : undefined };
   const requestedMode = selectMode(model);
   const toolFree = context.tools.length === 0;
   if (toolFree && !rawCompletionQualified(model)) {
@@ -858,6 +955,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
       }
       if (b) {
         binding = b;
+        b.host?.setCatalogueGuard?.(options.assertCatalogueReady);
         b.episode = episode;
         if (!b.batch) {
           const delta = context.messages.slice(b.messages.length);
@@ -870,7 +968,8 @@ function streamEffective(model: any, input: any, options: any = {}) {
           b.messages = structuredClone(context.messages);
           b.requestHash=lastUserHash(context.messages,owningManager);
           b.messageHash = historyHash(b.messages);
-          await b.host!.submitInput(text, options.reasoning);
+          b.turnOptions = { reasoning: options.reasoning, selectedLimits };
+          await b.host!.submitInput(text, b.turnOptions.reasoning, b.turnOptions.selectedLimits);
           await episode.hooks.admit("turn/start");
           return;
         }
@@ -892,12 +991,19 @@ function streamEffective(model: any, input: any, options: any = {}) {
           new Set(results.map((r:any)=>r.toolCallId)).size!==results.length
         )
           throw new Error("Muse continuation is not the pending Pi result");
+        // Once this continuation is identified, retirement must report any
+        // unsent or unconfirmed steer, even during journal/admission validation.
+        const alreadyDeferred = Boolean(b.heldSteers?.length);
+        const attempt: Binding["steerAttempt"] = steering.length && !alreadyDeferred ? {} : undefined;
+        b.steerAttempt = attempt;
+        const steerInput = steering.length ? museCurrentInput(steering) : undefined;
         // Validate the complete Pi batch before delivering ANY result. Results
         // always attach to suspended MCP requests, never turn/steer.
+        const journal = b.manager;
         const journaled = pendingBatch.map(pending=>{
         const result=results.find((r:any)=>r.toolCallId===pending.piCallId);
         if(!result || `mcp__pi__${result.toolName}`!==pending.name)throw new Error("Muse continuation is not the pending Pi result");
-        const entry = b.manager
+        const entry = journal
           ?.getBranch?.()
           .filter(
             (x: any) =>
@@ -925,6 +1031,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
         if(!pending.nativeTimedOut)assertToolResultVerifiable(response);
         return {pending,entry,response};
         });
+        b.continuationPending = true;
         episode.hooks.enqueue(()=>stream.push({type:"start",partial:output}));
         attach(b, episode, options.signal);
         if (b.closed) return;
@@ -934,34 +1041,53 @@ function streamEffective(model: any, input: any, options: any = {}) {
         // The native suspended MCP request already exists. A response hook may
         // refuse its continuation before any journaled result is delivered.
         await episode.hooks.admit("suspended-mcp-continuation");
+        if (journaled.some(({ pending }) => !pending.nativeTimedOut)) await b.host?.admitToolContinuation?.();
         if(b.closed)return;
-        b.steeringPending=steering.length>0;
-        const consumed=steering.length?new Promise<void>(resolve=>{b!.receiptsDone=resolve;}):undefined;
-        for(const {pending,entry,response} of journaled){
-          if(pending.nativeTimedOut){
-            // Muse already consumed the native timeout for this call (the
-            // departed MCP request is never revived). Pi keeps its real result
-            // in the journal; the divergence is declared, not replayed.
-            b.host?.ledger?.record("tool_native_timeout_consumed",{callId:pending.callId,piToolCallId:pending.piCallId,tool:pending.name,piJournalEntryId:entry.id,deliveredToMcp:false,modelConsumedNative:"timedOut",exactModelConsumption:false,evidence:"declared-lossy"});
-            continue;
-          }
-          pending.journal={entryId:entry.id,response};
-          const hold=b.approvalHolds.get(pending.callId);
-          if(hold) {
-            hold.ready=true;
-            b.host?.ledger?.record("tool_approval_released",{callId:pending.callId,approvalId:hold.approvalId,piJournalEntryId:entry.id,reason:"Pi result journaled; allow native MCP invocation"});
-            hold.resolve();
-          }
-          deliverResult(b,pending);
+        b.host?.assertSpendReady?.();
+        if (alreadyDeferred && steering.length) {
+          b.heldSteers!.push(...structuredClone(steering));
+          notice(b, "The additional steer is queued for the next turn after the current step.");
         }
-        if(consumed)await consumed;
-        if(b.closed)return;
-        // One ordered input, not competing native steering operations. Tool
-        // receipts remain mandatory and never travel through turn/steer.
-        if(steering.length) await b.host!.steerInput(museCurrentInput(steering));
-        b.steeringPending=false;
-        const terminal=b.deferredTerminal;b.deferredTerminal=undefined;
-        if(terminal)emitFrame(b,terminal);
+        let applyFatalRefusal: (() => void) | undefined;
+        if (attempt) {
+          // MSP and MCP are different pipes. Wait for Muse's correlated
+          // admission, not merely for our write to finish, before releasing MCP.
+          const outcome = await b.host!.steerInput(steerInput!, identity => { attempt.identity = identity; });
+          if (b.closed) return;
+          b.steerAttempt = undefined;
+          if (outcome.status === "unknown") unknownSteer(b, outcome.identity);
+          else if (outcome.status === "refused") {
+            b.heldSteers = structuredClone(steering);
+            b.host?.ledger?.record("steer_deferred", { ...outcome.identity });
+            applyFatalRefusal = outcome.applyFatalRefusal;
+            if (!applyFatalRefusal && !b.gatedTransportFence) notice(b, "Muse could not admit the steer now. It will arrive in the next turn after the current step.");
+          }
+        }
+        const transportFence = b.gatedTransportFence;
+        try {
+          for(const {pending,entry,response} of journaled){
+            if(pending.nativeTimedOut){
+              // Muse already consumed the native timeout for this call (the
+              // departed MCP request is never revived). Pi keeps its real result
+              // in the journal; the divergence is declared, not replayed.
+              b.host?.ledger?.record("tool_native_timeout_consumed",{callId:pending.callId,piToolCallId:pending.piCallId,tool:pending.name,piJournalEntryId:entry.id,deliveredToMcp:false,modelConsumedNative:"timedOut",exactModelConsumption:false,evidence:"declared-lossy"});
+              continue;
+            }
+            pending.journal={entryId:entry.id,response};
+            const hold=b.approvalHolds.get(pending.callId);
+            if(hold) {
+              hold.ready=true;
+              b.host?.ledger?.record("tool_approval_released",{callId:pending.callId,approvalId:hold.approvalId,piJournalEntryId:entry.id,reason:"Pi result journaled; allow native MCP invocation"});
+              hold.resolve();
+            }
+            deliverResult(b,pending,Boolean(transportFence));
+          }
+        } finally {
+          applyFatalRefusal?.();
+          if (transportFence) fail(b, transportFence);
+        }
+        b.continuationPending = false;
+        if (!b.closed) resumeTerminal(b);
         return;
       }
       const projection=summaryReplay(museReplayInput(context.messages,compactedContinuation),context.systemPrompt,auxiliary);
@@ -980,7 +1106,19 @@ function streamEffective(model: any, input: any, options: any = {}) {
         generation: randomUUID(),
         argumentValidation: "pi",
         tools,
-        onInvocation: (inv) => candidate.episode!.hooks.enqueue(()=>surface(candidate, inv)),
+        onInvocation: (inv) => {
+          const invoke = () => {
+            try { surface(candidate, inv); }
+            catch (error) {
+              if (!candidate.closed) fail(candidate, error instanceof Error ? error.message : String(error));
+              throw error; // The synchronous broker must still fence and answer Muse.
+            }
+          };
+          // If the binding was retired before a synchronous invocation, throw
+          // back to the broker rather than queuing an orphaned invocation.
+          if (candidate.closed || !candidate.episode) invoke();
+          else candidate.episode.hooks.enqueue(invoke);
+        },
       });
       candidate = {
         key,
@@ -994,6 +1132,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
         reservations,
         tools,
         approvalHolds:new Map(),
+        turnOptions:{reasoning:options.reasoning,selectedLimits},
         buffered: [],
         closed: false,
         usageIds: new Set(),
@@ -1009,8 +1148,14 @@ function streamEffective(model: any, input: any, options: any = {}) {
       if (b.closed) return;
       const descriptor = await bridge?.start();
       if (b.closed) return;
+      const capturedObservations = !auxiliary && observations;
+      const currentObservationOwner = () => !candidate.closed && sessionManager === owningManager && observations === capturedObservations;
       const host = await (b.opening=openHost({
         cwd: process.cwd(),
+        ...(capturedObservations ? {
+          onQuotaPush(usage) { if (currentObservationOwner()) capturedObservations.onQuotaPush?.(usage); },
+          onProviderFact(event, fact) { if (currentObservationOwner()) capturedObservations.onProviderFact?.(event, fact); },
+        } : {}),
         piSessionId: auxiliary ? undefined : key,
         ...(toolFree ? {purpose:"raw" as const} : {}),
         ...(search ? {nativeSearch:true} : {}),
@@ -1022,6 +1167,9 @@ function streamEffective(model: any, input: any, options: any = {}) {
         model: model.id === "echo" ? undefined : route?.modelId ?? model.id,
         contributorMode: route?.contributorMode ?? "on",
         pickerModel: model.id,
+        requestedEffort: options.reasoning,
+        selectedLimits,
+        assertCatalogueReady: options.assertCatalogueReady,
         signal: b.abort.signal,
         mcpServers: descriptor ? { pi: { transport: "stdio", ...descriptor } } : {},
         ...(descriptor ? {waitForToolReceipt: () => candidate.verifyingReceipt ? (async()=>{
@@ -1046,10 +1194,12 @@ function streamEffective(model: any, input: any, options: any = {}) {
             candidate.host.ledger?.record("tool_approval_released",{callId,approvalId:request.approvalId,piJournalEntryId:spec.journal.entryId,reason:"Pi result already journaled; allow native MCP invocation"});
             return;
           }
+          // If the ledger fails, the SDK sees that failure before we allocate
+          // a waiter it cannot observe or reject on close.
+          candidate.host.ledger?.record("tool_approval_held",{callId,approvalId:request.approvalId,requirementId:request.currentRequirementId,tool:request.toolName,reason:"wait for journaled Pi result before native tools/call"});
           let resolve!:()=>void,reject!:(error:Error)=>void;
           const promise=new Promise<void>((yes,no)=>{resolve=yes;reject=no;});
           candidate.approvalHolds.set(callId,{approvalId:request.approvalId,requirement,ready:false,promise,resolve,reject});
-          candidate.host.ledger?.record("tool_approval_held",{callId,approvalId:request.approvalId,requirementId:request.currentRequirementId,tool:request.toolName,reason:"wait for journaled Pi result before native tools/call"});
           return promise;
         },
         validateApproval: (request: any) => {
@@ -1113,7 +1263,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
       }
       search?.announce();
       host.ledger?.beginEpisode(plan.stages.length ? "turn" : "spawn",b.plan);
-      await host.submitInput(plan.final, options.reasoning);
+      await host.submitInput(plan.final, b.turnOptions.reasoning, b.turnOptions.selectedLimits);
       await episode.hooks.admit("turn/start");
     } catch (error: any) {
       const reason = b?.host?.fencedReason ?? String(error?.message || error);
@@ -1156,6 +1306,7 @@ function streamViaMuse(model:any,input:any,options:any={}) {
           throw new Error("Muse logical payload tools require distinct exact names, descriptions and parameter schemas");
         names.add(tool.name);
       }
+      options.assertCatalogueReady?.();
       for await(const event of streamEffective(model,effective,options))stream.push(event);
       stream.end();
     } catch(error:any) {

@@ -1,5 +1,6 @@
 import type { ReasoningEffort } from "./wire-types.js";
-const levels = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+export const MUSE_THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
+const levels = MUSE_THINKING_LEVELS;
 /** Map explicit Pi levels to the wire vocabulary. The host resolves omissions. */
 export function museEffort(level?: string): ReasoningEffort {
   if (level === undefined || level === "off") return "none";

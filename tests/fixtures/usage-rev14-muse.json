@@ -1,0 +1,2712 @@
+{
+  "reports": [
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [],
+        "usage": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "reasoning": null,
+          "totalTokens": 0,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "unavailable",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": null,
+            "reason": "transport usage not observed; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": null,
+            "contextTokens": null,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": null
+      },
+      "requests": [],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": null,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": null,
+        "reason": "transport usage not observed; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": null,
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": null,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": null,
+        "reason": "transport usage not observed; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": null,
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": 64,
+          "output": 21,
+          "cacheRead": 13,
+          "cacheWrite": 8,
+          "reasoning": 3,
+          "totalTokens": 90,
+          "cost": {
+            "input": 0.00000448,
+            "output": 0.00000735,
+            "cacheRead": 2.6e-8,
+            "cacheWrite": 0,
+            "total": 0.000011856,
+            "basis": "list-price-estimate",
+            "totalFromProvider": false
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "transport version not verified",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 85,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeOutputTokens": {
+                "sum": 21,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 13,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 8,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeReasoningTokens": {
+                "sum": 3,
+                "known": 1,
+                "missing": 0
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": 106,
+              "perRecordCostTotals": [
+                0.000011856
+              ],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              }
+            },
+            "contextTokens": 90,
+            "totalTokens": 106
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": 64,
+            "output": 21,
+            "cacheRead": 13,
+            "cacheWrite": 8
+          },
+          "recordCost": {
+            "input": 0.00000448,
+            "output": 0.00000735,
+            "cacheRead": 2.6e-8,
+            "cacheWrite": 0,
+            "total": 0.000011856
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": 64,
+        "output": 21,
+        "cacheRead": 13,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": 106,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "transport version not verified",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": 106,
+          "perRecordCostTotals": [
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          }
+        },
+        "cost": {
+          "input": 0.00000448,
+          "output": 0.00000735,
+          "cacheRead": 2.6e-8,
+          "cacheWrite": 0,
+          "total": 0.000011856,
+          "basis": "list-price-estimate",
+          "totalFromProvider": false
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": 64,
+        "output": 21,
+        "cacheRead": 13,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": 106,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "transport version not verified",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": 106,
+          "perRecordCostTotals": [
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          }
+        },
+        "cost": {
+          "input": 0.00000448,
+          "output": 0.00000735,
+          "cacheRead": 2.6e-8,
+          "cacheWrite": 0,
+          "total": 0.000011856,
+          "basis": "list-price-estimate",
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-1"
+          }
+        ],
+        "usage": {
+          "input": 128,
+          "output": 42,
+          "cacheRead": 26,
+          "cacheWrite": 16,
+          "reasoning": 6,
+          "totalTokens": 90,
+          "cost": {
+            "input": 0.00000896,
+            "output": 0.0000147,
+            "cacheRead": 5.2e-8,
+            "cacheWrite": 0,
+            "total": 0.000023712,
+            "basis": "list-price-estimate",
+            "totalFromProvider": false
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "transport version not verified",
+            "reconciliation": {
+              "records": 2,
+              "nonEmpty": 2,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 170,
+                "known": 2,
+                "missing": 0
+              },
+              "nativeOutputTokens": {
+                "sum": 42,
+                "known": 2,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 26,
+                "known": 2,
+                "missing": 0
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 16,
+                "known": 2,
+                "missing": 0
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 2
+              },
+              "nativeReasoningTokens": {
+                "sum": 6,
+                "known": 2,
+                "missing": 0
+              },
+              "occupancyObservations": 2,
+              "lastOccupancy": 90,
+              "spendTotal": 212,
+              "perRecordCostTotals": [
+                0.000011856,
+                0.000011856
+              ],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              }
+            },
+            "contextTokens": 90,
+            "totalTokens": 212
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": 64,
+            "output": 21,
+            "cacheRead": 13,
+            "cacheWrite": 8
+          },
+          "recordCost": {
+            "input": 0.00000448,
+            "output": 0.00000735,
+            "cacheRead": 2.6e-8,
+            "cacheWrite": 0,
+            "total": 0.000011856
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        },
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-1"
+          },
+          "tokens": {
+            "input": 64,
+            "output": 21,
+            "cacheRead": 13,
+            "cacheWrite": 8
+          },
+          "recordCost": {
+            "input": 0.00000448,
+            "output": 0.00000735,
+            "cacheRead": 2.6e-8,
+            "cacheWrite": 0,
+            "total": 0.000011856
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": 128,
+        "output": 42,
+        "cacheRead": 26,
+        "cacheWrite": 16,
+        "reasoning": 6,
+        "contextTokens": 90,
+        "totalTokens": 212,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "transport version not verified",
+        "reconciliation": {
+          "records": 2,
+          "nonEmpty": 2,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 170,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 42,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 26,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 16,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 2
+          },
+          "nativeReasoningTokens": {
+            "sum": 6,
+            "known": 2,
+            "missing": 0
+          },
+          "occupancyObservations": 2,
+          "lastOccupancy": 90,
+          "spendTotal": 212,
+          "perRecordCostTotals": [
+            0.000011856,
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          }
+        },
+        "cost": {
+          "input": 0.00000896,
+          "output": 0.0000147,
+          "cacheRead": 5.2e-8,
+          "cacheWrite": 0,
+          "total": 0.000023712,
+          "basis": "list-price-estimate",
+          "totalFromProvider": false
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": 128,
+        "output": 42,
+        "cacheRead": 26,
+        "cacheWrite": 16,
+        "reasoning": 6,
+        "contextTokens": 90,
+        "totalTokens": 212,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "transport version not verified",
+        "reconciliation": {
+          "records": 2,
+          "nonEmpty": 2,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 170,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 42,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 26,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 16,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 2
+          },
+          "nativeReasoningTokens": {
+            "sum": 6,
+            "known": 2,
+            "missing": 0
+          },
+          "occupancyObservations": 2,
+          "lastOccupancy": 90,
+          "spendTotal": 212,
+          "perRecordCostTotals": [
+            0.000011856,
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          }
+        },
+        "cost": {
+          "input": 0.00000896,
+          "output": 0.0000147,
+          "cacheRead": 5.2e-8,
+          "cacheWrite": 0,
+          "total": 0.000023712,
+          "basis": "list-price-estimate",
+          "totalFromProvider": false
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          {
+            "inputTokens": null,
+            "outputTokens": 3,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-1"
+          }
+        ],
+        "usage": {
+          "input": null,
+          "output": 24,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "reasoning": null,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning missing in some native requests; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 2,
+              "nonEmpty": 2,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 85,
+                "known": 1,
+                "missing": 1
+              },
+              "nativeOutputTokens": {
+                "sum": 24,
+                "known": 2,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 13,
+                "known": 1,
+                "missing": 1
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 8,
+                "known": 1,
+                "missing": 1
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 2
+              },
+              "nativeReasoningTokens": {
+                "sum": 3,
+                "known": 1,
+                "missing": 1
+              },
+              "occupancyObservations": 2,
+              "lastOccupancy": 90,
+              "spendTotal": null,
+              "perRecordCostTotals": [
+                0.000011856
+              ],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              },
+              "costNote": "cumulative list-price total unknown; per-record partials preserved"
+            },
+            "contextTokens": 90,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": 64,
+            "output": 21,
+            "cacheRead": 13,
+            "cacheWrite": 8
+          },
+          "recordCost": {
+            "input": 0.00000448,
+            "output": 0.00000735,
+            "cacheRead": 2.6e-8,
+            "cacheWrite": 0,
+            "total": 0.000011856
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        },
+        {
+          "native": {
+            "inputTokens": null,
+            "outputTokens": 3,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-1"
+          },
+          "tokens": {
+            "input": null,
+            "output": 3,
+            "cacheRead": null,
+            "cacheWrite": null
+          },
+          "recordCost": {
+            "input": 0,
+            "output": 0.00000105,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.00000105
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [
+            "partial counters; per-record estimate understates true spend"
+          ],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": 24,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning missing in some native requests; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 2,
+          "nonEmpty": 2,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 24,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 2
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 1
+          },
+          "occupancyObservations": 2,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": 24,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning missing in some native requests; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 2,
+          "nonEmpty": 2,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 24,
+            "known": 2,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 2
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 1
+          },
+          "occupancyObservations": 2,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [
+            0.000011856
+          ],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": null,
+            "outputTokens": 0,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": null,
+          "output": 0,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "reasoning": null,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeOutputTokens": {
+                "sum": 0,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeReasoningTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": null,
+              "perRecordCostTotals": [],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              },
+              "costNote": "cumulative list-price total unknown; per-record partials preserved"
+            },
+            "contextTokens": 90,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": null,
+            "outputTokens": 0,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": null,
+            "output": 0,
+            "cacheRead": null,
+            "cacheWrite": null
+          },
+          "recordCost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [
+            "partial counters; per-record estimate understates true spend"
+          ],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": 0,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": 0,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; cacheRead not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": null,
+            "outputTokens": null,
+            "cacheReadTokens": "<negative-zero>",
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": null,
+          "output": null,
+          "cacheRead": 0,
+          "cacheWrite": null,
+          "reasoning": null,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "input not reported in every native request; total unknown; output not reported in every native request; cacheWrite not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeOutputTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCacheReadTokens": {
+                "sum": 0,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeReasoningTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": null,
+              "perRecordCostTotals": [],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              },
+              "costNote": "cumulative list-price total unknown; per-record partials preserved"
+            },
+            "contextTokens": 90,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": null,
+            "outputTokens": null,
+            "cacheReadTokens": "<negative-zero>",
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": null,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": null,
+            "output": null,
+            "cacheRead": "<negative-zero>",
+            "cacheWrite": null
+          },
+          "recordCost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": "<negative-zero>",
+            "cacheWrite": 0,
+            "total": 0
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [
+            "partial counters; per-record estimate understates true spend"
+          ],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": null,
+        "cacheRead": 0,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; output not reported in every native request; cacheWrite not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": null,
+        "cacheRead": 0,
+        "cacheWrite": null,
+        "reasoning": null,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "input not reported in every native request; total unknown; output not reported in every native request; cacheWrite not reported in every native request; reasoning not reported separately; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": null,
+            "outputTokens": null,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "reasoning": 3,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "unknown:no-usable-native-usage;not-subscription-billing; input not reported in every native request; total unknown; output not reported in every native request; cacheRead not reported in every native request; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeOutputTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCacheReadTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeReasoningTokens": {
+                "sum": 3,
+                "known": 1,
+                "missing": 0
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": null,
+              "perRecordCostTotals": [],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              },
+              "costNote": "cumulative list-price total unknown; per-record partials preserved"
+            },
+            "contextTokens": 90,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": null,
+            "outputTokens": null,
+            "cacheReadTokens": null,
+            "cacheWriteTokens": null,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null
+          },
+          "recordCost": null,
+          "recordCostBasis": "unknown:no-usable-native-usage;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "unknown:no-usable-native-usage;not-subscription-billing; input not reported in every native request; total unknown; output not reported in every native request; cacheRead not reported in every native request; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "unknown:no-usable-native-usage;not-subscription-billing; input not reported in every native request; total unknown; output not reported in every native request; cacheRead not reported in every native request; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeOutputTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheReadTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": 14,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": null,
+          "output": 21,
+          "cacheRead": null,
+          "cacheWrite": 8,
+          "reasoning": 3,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "cacheReadTokens(13) != cachedTokens(14); ambiguous, preserved; inputTokens(85) present but cache split incomplete (cacheRead=null, cacheWrite=8); noncached input not attributable; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 85,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeOutputTokens": {
+                "sum": 21,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 13,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 8,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCachedTokens": {
+                "sum": 14,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeReasoningTokens": {
+                "sum": 3,
+                "known": 1,
+                "missing": 0
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": null,
+              "perRecordCostTotals": [],
+              "priceTable": {
+                "source": "pi-catalog",
+                "provider": "meta",
+                "model": "muse-ember-1.1"
+              },
+              "ambiguousCache": [
+                {
+                  "idx": 0,
+                  "requestId": "frame-0",
+                  "cacheReadTokens": 13,
+                  "cachedTokens": 14
+                }
+              ],
+              "unattributedInput": [
+                {
+                  "idx": 0,
+                  "requestId": "frame-0",
+                  "inputTokens": 85,
+                  "cacheRead": null,
+                  "cacheWrite": 8
+                }
+              ],
+              "costNote": "cumulative list-price total unknown; per-record partials preserved"
+            },
+            "contextTokens": 90,
+            "totalTokens": null
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": 14,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": null,
+            "output": 21,
+            "cacheRead": null,
+            "cacheWrite": 8
+          },
+          "recordCost": {
+            "input": 0,
+            "output": 0.00000735,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "total": 0.00000735
+          },
+          "recordCostBasis": "derived:Pi-meta:muse-ember-1.1;not-subscription-billing",
+          "issues": [
+            "cacheReadTokens(13) != cachedTokens(14); ambiguous, preserved",
+            "inputTokens(85) present but cache split incomplete (cacheRead=null, cacheWrite=8); noncached input not attributable",
+            "partial counters; per-record estimate understates true spend"
+          ],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "source": null,
+        "input": null,
+        "output": 21,
+        "cacheRead": null,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "cacheReadTokens(13) != cachedTokens(14); ambiguous, preserved; inputTokens(85) present but cache split incomplete (cacheRead=null, cacheWrite=8); noncached input not attributable; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 14,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "ambiguousCache": [
+            {
+              "idx": 0,
+              "requestId": "frame-0",
+              "cacheReadTokens": 13,
+              "cachedTokens": 14
+            }
+          ],
+          "unattributedInput": [
+            {
+              "idx": 0,
+              "requestId": "frame-0",
+              "inputTokens": 85,
+              "cacheRead": null,
+              "cacheWrite": 8
+            }
+          ],
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-ember-1.1",
+        "responseModel": null,
+        "input": null,
+        "output": 21,
+        "cacheRead": null,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": null,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "cacheReadTokens(13) != cachedTokens(14); ambiguous, preserved; inputTokens(85) present but cache split incomplete (cacheRead=null, cacheWrite=8); noncached input not attributable; transport version not verified; some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 14,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": null,
+          "perRecordCostTotals": [],
+          "priceTable": {
+            "source": "pi-catalog",
+            "provider": "meta",
+            "model": "muse-ember-1.1"
+          },
+          "ambiguousCache": [
+            {
+              "idx": 0,
+              "requestId": "frame-0",
+              "cacheReadTokens": 13,
+              "cachedTokens": 14
+            }
+          ],
+          "unattributedInput": [
+            {
+              "idx": 0,
+              "requestId": "frame-0",
+              "inputTokens": 85,
+              "cacheRead": null,
+              "cacheWrite": 8
+            }
+          ],
+          "costNote": "cumulative list-price total unknown; per-record partials preserved"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    },
+    {
+      "output": {
+        "role": "assistant",
+        "provider": "pi-muse-tether",
+        "model": "muse-wonder-full-1.0",
+        "timestamp": 17,
+        "nativeUsage": [
+          {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          }
+        ],
+        "usage": {
+          "input": 64,
+          "output": 21,
+          "cacheRead": 13,
+          "cacheWrite": 8,
+          "reasoning": 3,
+          "totalTokens": 90,
+          "cost": {
+            "input": null,
+            "output": null,
+            "cacheRead": null,
+            "cacheWrite": null,
+            "total": null,
+            "basis": "unavailable"
+          },
+          "availability": "reported",
+          "transport": {
+            "basis": "msp:session/tokenUsage",
+            "versionVerified": false,
+            "reason": "unknown:no-applicable-price-table;not-subscription-billing; transport version not verified; total price was not reported or attributable",
+            "reconciliation": {
+              "records": 1,
+              "nonEmpty": 1,
+              "empty": 0,
+              "nativeInputTokens": {
+                "sum": 85,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeOutputTokens": {
+                "sum": 21,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheReadTokens": {
+                "sum": 13,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCacheWriteTokens": {
+                "sum": 8,
+                "known": 1,
+                "missing": 0
+              },
+              "nativeCachedTokens": {
+                "sum": 0,
+                "known": 0,
+                "missing": 1
+              },
+              "nativeReasoningTokens": {
+                "sum": 3,
+                "known": 1,
+                "missing": 0
+              },
+              "occupancyObservations": 1,
+              "lastOccupancy": 90,
+              "spendTotal": 106,
+              "perRecordCostTotals": [
+                null
+              ],
+              "costNote": "unknown:no-applicable-price-table;not-subscription-billing"
+            },
+            "contextTokens": 90,
+            "totalTokens": 106
+          }
+        },
+        "nativeCumulativeCost": {
+          "usd": 0,
+          "partial": true,
+          "source": "native:server-estimate;cumulative;not-added"
+        }
+      },
+      "requests": [
+        {
+          "native": {
+            "inputTokens": 85,
+            "outputTokens": 21,
+            "cacheReadTokens": 13,
+            "cacheWriteTokens": 8,
+            "cachedTokens": null,
+            "reasoningTokens": 3,
+            "totalTokens": 90,
+            "promptTokens": null,
+            "requestId": "frame-0"
+          },
+          "tokens": {
+            "input": 64,
+            "output": 21,
+            "cacheRead": 13,
+            "cacheWrite": 8
+          },
+          "recordCost": null,
+          "recordCostBasis": "unknown:no-applicable-price-table;not-subscription-billing",
+          "issues": [],
+          "empty": false
+        }
+      ],
+      "turn": {
+        "scope": "turn",
+        "sessionId": "session",
+        "turn": {
+          "index": 1,
+          "timestamp": 11,
+          "parentEntryId": "assistant"
+        },
+        "messageEntryId": "assistant",
+        "idx": null,
+        "timestamp": 17,
+        "provider": "pi-muse-tether",
+        "model": "muse-wonder-full-1.0",
+        "responseModel": null,
+        "source": null,
+        "input": 64,
+        "output": 21,
+        "cacheRead": 13,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": 106,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "unknown:no-applicable-price-table;not-subscription-billing; transport version not verified; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": 106,
+          "perRecordCostTotals": [
+            null
+          ],
+          "costNote": "unknown:no-applicable-price-table;not-subscription-billing"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      },
+      "step": {
+        "scope": "step",
+        "sessionId": "session",
+        "turn": null,
+        "messageEntryId": null,
+        "idx": 0,
+        "timestamp": 17,
+        "source": "fixture",
+        "provider": "pi-muse-tether",
+        "model": "muse-wonder-full-1.0",
+        "responseModel": null,
+        "input": 64,
+        "output": 21,
+        "cacheRead": 13,
+        "cacheWrite": 8,
+        "reasoning": 3,
+        "contextTokens": 90,
+        "totalTokens": 106,
+        "basis": "msp:session/tokenUsage",
+        "versionVerified": false,
+        "reason": "unknown:no-applicable-price-table;not-subscription-billing; transport version not verified; total price was not reported or attributable",
+        "reconciliation": {
+          "records": 1,
+          "nonEmpty": 1,
+          "empty": 0,
+          "nativeInputTokens": {
+            "sum": 85,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeOutputTokens": {
+            "sum": 21,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheReadTokens": {
+            "sum": 13,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCacheWriteTokens": {
+            "sum": 8,
+            "known": 1,
+            "missing": 0
+          },
+          "nativeCachedTokens": {
+            "sum": 0,
+            "known": 0,
+            "missing": 1
+          },
+          "nativeReasoningTokens": {
+            "sum": 3,
+            "known": 1,
+            "missing": 0
+          },
+          "occupancyObservations": 1,
+          "lastOccupancy": 90,
+          "spendTotal": 106,
+          "perRecordCostTotals": [
+            null
+          ],
+          "costNote": "unknown:no-applicable-price-table;not-subscription-billing"
+        },
+        "cost": {
+          "input": null,
+          "output": null,
+          "cacheRead": null,
+          "cacheWrite": null,
+          "total": null,
+          "basis": "unavailable"
+        }
+      }
+    }
+  ],
+  "normalized": [
+    {
+      "input": 1,
+      "output": 1,
+      "cacheRead": 0,
+      "cacheWrite": 0,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": 1,
+        "output": 2,
+        "cacheRead": 3,
+        "cacheWrite": 4,
+        "total": 99,
+        "basis": "list-price-estimate",
+        "totalFromProvider": false
+      },
+      "availability": "reported",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": 1,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": 1,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": 1,
+        "basis": "list-price-estimate",
+        "totalFromProvider": false,
+        "partial": true
+      },
+      "availability": "reported",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable; list price is partial (lower bound): missing counters or rates for output, cacheRead, cacheWrite",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": 1,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": "<negative-zero>",
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": "<negative-zero>",
+        "basis": "list-price-estimate",
+        "totalFromProvider": false,
+        "partial": true
+      },
+      "availability": "reported",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable; list price is partial (lower bound): missing counters or rates for output, cacheRead, cacheWrite",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": 1,
+      "output": 1,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": 1.7976931348623157e+308,
+        "output": 1.7976931348623157e+308,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": null,
+        "basis": "list-price-estimate",
+        "totalFromProvider": false,
+        "partial": true
+      },
+      "availability": "reported",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable; list price is partial (lower bound): missing counters or rates for cacheRead, cacheWrite",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": null,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": null,
+        "basis": "unavailable"
+      },
+      "availability": "unavailable",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable; list price was not estimated from a reported priceable counter and rate",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": null,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": 0,
+        "basis": "provider-reported",
+        "totalFromProvider": true
+      },
+      "availability": "unavailable",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    },
+    {
+      "input": 8,
+      "output": null,
+      "cacheRead": null,
+      "cacheWrite": null,
+      "reasoning": null,
+      "totalTokens": 0,
+      "cost": {
+        "input": null,
+        "output": null,
+        "cacheRead": null,
+        "cacheWrite": null,
+        "total": null,
+        "basis": "unavailable"
+      },
+      "availability": "reported",
+      "transport": {
+        "basis": "fixture",
+        "reason": "some counters were not reported or attributable; total price was not reported or attributable",
+        "reconciliation": null,
+        "contextTokens": null,
+        "totalTokens": null
+      }
+    }
+  ],
+  "nativeFallback": {
+    "input": 2,
+    "output": 1,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "totalTokens": 3,
+    "cost": {
+      "input": 1,
+      "output": 2,
+      "cacheRead": 3,
+      "cacheWrite": 4,
+      "total": 99,
+      "basis": "list-price-estimate",
+      "totalFromProvider": false
+    },
+    "reasoning": null,
+    "availability": "reported",
+    "transport": {
+      "basis": "pi-reported",
+      "versionVerified": null,
+      "reason": "transport provenance not supplied; some counters were not reported or attributable",
+      "reconciliation": {
+        "native": {
+          "availability": null,
+          "counters": {
+            "input": 2,
+            "output": 1,
+            "cacheRead": 0,
+            "cacheWrite": 0,
+            "totalTokens": 3
+          },
+          "cost": {
+            "input": 1,
+            "output": 2,
+            "cacheRead": 3,
+            "cacheWrite": 4,
+            "total": 99
+          },
+          "totalFromProvider": false,
+          "costBasis": "list-price-estimate"
+        }
+      },
+      "contextTokens": null,
+      "totalTokens": 3
+    }
+  },
+  "journalCount": 18
+}

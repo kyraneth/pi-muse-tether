@@ -41,7 +41,7 @@ export async function museDoctor(modelId?: string, args = "") {
         ledger: museLedgerPath(),
         cache: MUSE_CACHE_POLICY,
         quota:
-          "native usage/read before each turn; usage/changed status; doctor does not contact account",
+          "advisory usage/changed status; /tether-usage pi-muse-tether refresh explicitly reads (may renew login); doctor does not contact account",
         liveParity: "unproven; run the explicit live verification",
       },
       null,
