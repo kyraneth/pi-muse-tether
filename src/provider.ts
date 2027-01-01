@@ -26,7 +26,7 @@ import {
   type BridgeResult,
 } from "pi-tether-core/mcp/bridge";
 import { openMuseHost, type MuseHost, type MuseHostEvent, type SteerIdentity } from "./host.js";
-import { assertToolSchemasWithinEnumLimit } from "./tool-schema.js";
+import { assertToolSchemasWithinEnumLimit, inlineToolSchemaRefs } from "./tool-schema.js";
 import type { MuseHostOptions } from "./host.js";
 import { NATIVE_SEARCH_TOOL, nativeSearchRequested, strictMuse, nativeSearchRefusal, type NativeSearchSurface } from "./native-search.js";
 
@@ -906,7 +906,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
       const tools = context.tools.map((t: any) => ({
         name: t.name,
         description: t.description,
-        inputSchema: t.parameters,
+        inputSchema: inlineToolSchemaRefs(t.parameters),
       }));
       // Refuse schemas over the provider's 3,000-enum cap locally before
       // touching any binding or spawning a host; nothing was submitted.

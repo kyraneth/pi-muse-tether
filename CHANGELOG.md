@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Inline local `$ref` pointers in tool input schemas before handing them to the official Muse client, so tools with `$ref`/`$defs` parameter schemas (such as field-selection options) are no longer dropped from the model's tool declarations.
+
 ## 0.3.1
 
 - Steering a Muse-backed turn right after a tool call no longer loses the next tool's result. Before, Muse could replace it with “Tool call continues in the background.” and Pi stopped the turn. Pi now sends the steer first and hands back tool results only once Muse has answered it. Pi still never accepts that placeholder as a tool result.

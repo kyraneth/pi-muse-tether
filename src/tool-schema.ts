@@ -52,3 +52,80 @@ export function assertToolSchemasWithinEnumLimit(
     if (count > limit) throw new MuseToolSchemaEnumLimitError(tool.name, count, limit);
   }
 }
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function resolveLocalPointer(root: Record<string, unknown>, pointer: string): unknown {
+  if (pointer === "#") return root;
+  if (!pointer.startsWith("#/")) return undefined;
+  let current: unknown = root;
+  for (const rawToken of pointer.slice(2).split("/")) {
+    const token = rawToken.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (isPlainObject(current) || Array.isArray(current)) {
+      if (!Object.prototype.hasOwnProperty.call(current, token)) return undefined;
+      current = (current as Record<string, unknown>)[token];
+    } else return undefined;
+  }
+  return current;
+}
+
+function mergeRefSiblings(
+  target: Record<string, unknown>,
+  siblings: Record<string, unknown>,
+): Record<string, unknown> {
+  const merged: Record<string, unknown> = { ...target, ...siblings };
+  if (Array.isArray(target.required) && Array.isArray(siblings.required)) {
+    merged.required = [...new Set([...target.required, ...siblings.required])];
+  }
+  if (isPlainObject(target.properties) && isPlainObject(siblings.properties)) {
+    merged.properties = { ...target.properties, ...siblings.properties };
+  }
+  return merged;
+}
+
+function inlineNode(
+  node: unknown,
+  root: Record<string, unknown>,
+  stack: readonly string[],
+  refDepth: number,
+  maxRefDepth: number,
+): unknown {
+  if (Array.isArray(node)) {
+    return node.map(item => inlineNode(item, root, stack, refDepth, maxRefDepth));
+  }
+  if (!isPlainObject(node)) return node;
+
+  const siblings: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(node)) {
+    if (key === "$ref" || key === "$defs" || key === "definitions") continue;
+    siblings[key] = inlineNode(value, root, stack, refDepth, maxRefDepth);
+  }
+
+  if ("$ref" in node) {
+    const pointer = node.$ref;
+    const target = typeof pointer === "string" ? resolveLocalPointer(root, pointer) : undefined;
+    if (typeof pointer === "string" && target !== undefined && !stack.includes(pointer) && refDepth < maxRefDepth) {
+      const inlined = inlineNode(target, root, [...stack, pointer], refDepth + 1, maxRefDepth);
+      if (isPlainObject(inlined)) return mergeRefSiblings(inlined, siblings);
+    }
+  }
+  return siblings;
+}
+
+/**
+ * Inline local JSON Pointer `$ref`s in a tool input schema and omit `$defs` and
+ * `definitions` once resolved. The official Muse client omits tools whose
+ * parameter schemas contain `$ref` from model-facing context even when they are
+ * active in its tool registry. Recursive or over-deep references terminate as
+ * their sibling keywords, and external or unresolvable references do too, so the
+ * result contains no `$ref` and tool execution still validates arguments in Pi.
+ */
+export function inlineToolSchemaRefs(
+  schema: unknown,
+  maxRefDepth = 8,
+): Record<string, unknown> {
+  if (!isPlainObject(schema)) return { type: "object", properties: {} };
+  return inlineNode(schema, schema, [], 0, maxRefDepth) as Record<string, unknown>;
+}
