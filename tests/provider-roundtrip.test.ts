@@ -12,6 +12,8 @@ const control = vi.hoisted(() => ({
   submitGate: undefined as Promise<void> | undefined,
   submitEntered: undefined as (() => void) | undefined,
   submitted: 0,
+  listed: [] as { name: string; inputSchema: unknown }[],
+  record: vi.fn(),
   closed: undefined as (() => void) | undefined,
 }));
 vi.mock("../src/host.js", () => ({
@@ -31,6 +33,7 @@ vi.mock("../src/host.js", () => ({
     });
     return {
       measureTurn:fixtureMeasureTurn,
+      ledger: { record: control.record, beginEpisode() {}, endEpisode() {}, retire() {} },
       async submitInput() {
         control.submitted++;
         control.submitEntered?.();
@@ -74,6 +77,11 @@ vi.mock("../src/host.js", () => ({
           );
         createInterface({ input: child.stdout }).on("line", (line) => {
           const frame = JSON.parse(line);
+          if (frame.id === 0) {
+            control.listed = frame.result.tools;
+            send(1, "vendor-call");
+            return;
+          }
           if (frame.error || frame.result?.content?.[0]?.text !== "from Pi")
             return;
           const callId = frame.id === 1 ? "vendor-call" : "vendor-call-2";
@@ -125,7 +133,7 @@ vi.mock("../src/host.js", () => ({
               turnId: "turn",
             });
         });
-        send(1, "vendor-call");
+        child.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/list" }) + "\n");
         return { turnId: "turn", commandId: "command" };
       },
       async close() {
@@ -173,6 +181,8 @@ afterEach(async () => {
   control.submitGate = undefined;
   control.submitEntered = undefined;
   control.submitted = 0;
+  control.listed = [];
+  control.record.mockClear();
   control.closed = undefined;
 });
 describe("Muse broker provider recorded fixture", () => {
@@ -212,6 +222,68 @@ describe("Muse broker provider recorded fixture", () => {
     expect(final.usage.cost.total).toBeNull();
     expect((final as any).nativeUsage).toHaveLength(2);
   });
+  it("publishes inline parameters over MCP tools/list without rewriting the Pi declaration", async () => {
+    setSessionManager({ getSessionId: () => "schema-list", getBranch: () => [] });
+    const parameters = {
+      type: "object", required: ["key"], properties: { key: { $ref: "#/$defs/Key" } },
+      $defs: { Key: { type: "string", enum: ["a", "b"] } },
+    };
+    const original = structuredClone(parameters);
+    const first = await streamViaMuse(model, {
+      messages: [user], tools: [{ ...tools[0], parameters }],
+    }, {}).result();
+    expect(first.stopReason).toBe("toolUse");
+    expect(control.listed[0].inputSchema).toEqual({
+      type: "object", required: ["key"], properties: { key: original.$defs.Key },
+    });
+    expect(parameters).toEqual(original);
+  });
+
+  it("reports fallback without logging reference text or changing the wire declaration", async () => {
+    setSessionManager({ getSessionId: () => "schema-fallback", getBranch: () => [] });
+    const parameters = {
+      type: "object", properties: { key: { $ref: "https://example.com/key" } },
+    };
+    const first = await streamViaMuse(model, {
+      messages: [user], tools: [{ ...tools[0], parameters }],
+    }, {}).result();
+    expect(first.stopReason).toBe("toolUse");
+    expect(control.listed[0].inputSchema).toEqual(parameters);
+    expect(control.record).toHaveBeenCalledWith("tool_schema_projection_limit", { tool: "lookup", reason: "unsupported" });
+  });
+
+  it("rejects a mid-turn declaration change even when the MCP projection is identical", async () => {
+    const entries: any[] = [];
+    setSessionManager({ getSessionId: () => "schema-change", getBranch: () => entries });
+    const declared = (name: string) => [{ ...tools[0], parameters: {
+      type: "object", properties: { key: { $ref: `#/$defs/${name}` } },
+      $defs: { [name]: { type: "string" } },
+    } }];
+    const first = await streamViaMuse(model, { messages: [user], tools: declared("A") }, {}).result();
+    expect(first.stopReason).toBe("toolUse");
+    const result = resultFor(first.content.find((part: any) => part.type === "toolCall"));
+    entries.push({ id: "journal-entry", type: "message", message: result });
+    const final = await streamViaMuse(model, { messages: [user, first, result], tools: declared("B") }, {}).result();
+    expect(final.stopReason).toBe("error");
+    expect(final.errorMessage).toMatch(/binding changed during unfinished work/);
+  });
+
+  it("refuses multiplied enum values before opening the host", async () => {
+    setSessionManager({ getSessionId: () => "schema-enums", getBranch: () => [] });
+    const opened = vi.fn();
+    control.openEntered = opened;
+    const parameters = {
+      type: "object", properties: { a: { $ref: "#/$defs/N" }, b: { $ref: "#/$defs/N" } },
+      $defs: { N: { type: "integer", enum: Array.from({ length: 1501 }, (_, i) => i) } },
+    };
+    const result = await streamViaMuse(model, {
+      messages: [user], tools: [{ ...tools[0], parameters }],
+    }, {}).result();
+    expect(result.stopReason).toBe("error");
+    expect(result.errorMessage).toMatch(/3002 total enum values/);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
   it("refuses an unjournaled result and settles the current Pi request", async () => {
     setSessionManager({
       getSessionId: () => "missing-journal",

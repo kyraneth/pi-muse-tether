@@ -53,79 +53,121 @@ export function assertToolSchemasWithinEnumLimit(
   }
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
+type Schema = Record<string, unknown>;
+type ProjectionLimit = "unsupported" | "depth" | "budget";
+class ProjectionFallback extends Error {
+  constructor(readonly reason: ProjectionLimit) { super(reason); }
+}
+const MAX_REF_DEPTH = 8;
+const MAX_SCHEMA_DEPTH = 128;
+const MAX_EXPANSION_BYTES = 128 * 1024;
+
+// These are schema positions. Map keys, enum values, examples, defaults and
+// extension metadata are data, even when they contain a literal `$ref`.
+const single = new Set([
+  "additionalProperties", "unevaluatedProperties", "propertyNames", "contains", "additionalItems",
+  "unevaluatedItems", "contentSchema", "not", "if", "then", "else", "items",
+]);
+const lists = new Set(["anyOf", "allOf", "oneOf", "prefixItems", "items"]);
+const maps = new Set(["properties", "patternProperties", "dependentSchemas", "dependencies"]);
+const annotations = new Set(["title", "description", "default", "examples", "deprecated", "readOnly", "writeOnly", "$comment"]);
+
+function isObject(value: unknown): value is Schema {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function resolveLocalPointer(root: Record<string, unknown>, pointer: string): unknown {
-  if (pointer === "#") return root;
-  if (!pointer.startsWith("#/")) return undefined;
-  let current: unknown = root;
-  for (const rawToken of pointer.slice(2).split("/")) {
-    const token = rawToken.replace(/~1/g, "/").replace(/~0/g, "~");
-    if (isPlainObject(current) || Array.isArray(current)) {
-      if (!Object.prototype.hasOwnProperty.call(current, token)) return undefined;
-      current = (current as Record<string, unknown>)[token];
-    } else return undefined;
+// Only document-local JSON Pointers. Don't fetch remote resources or guess
+// what an anchor or a pointer crossing a nested resource means.
+function resolvePointer(root: Schema, ref: unknown): Schema | boolean | undefined {
+  if (typeof ref !== "string" || !ref.startsWith("#")) return;
+  let fragment: string;
+  try { fragment = decodeURIComponent(ref.slice(1)); } catch { return; }
+  if (!fragment) return root;
+  if (!fragment.startsWith("/")) return;
+  let node: unknown = root;
+  for (const part of fragment.slice(1).split("/")) {
+    if (/~(?![01])/.test(part)) return;
+    const key = part.replace(/~1/g, "/").replace(/~0/g, "~");
+    if (Array.isArray(node)) {
+      if (!/^(0|[1-9]\d*)$/.test(key) || !Object.hasOwn(node, key)) return;
+      node = node[Number(key)];
+    } else if (isObject(node) && Object.hasOwn(node, key)) {
+      if (node !== root && (typeof node.$id === "string" || typeof node.id === "string")) return;
+      node = node[key];
+    } else return;
   }
-  return current;
+  return isObject(node) || typeof node === "boolean" ? node : undefined;
 }
 
-function mergeRefSiblings(
-  target: Record<string, unknown>,
-  siblings: Record<string, unknown>,
-): Record<string, unknown> {
-  const merged: Record<string, unknown> = { ...target, ...siblings };
-  if (Array.isArray(target.required) && Array.isArray(siblings.required)) {
-    merged.required = [...new Set([...target.required, ...siblings.required])];
-  }
-  if (isPlainObject(target.properties) && isPlainObject(siblings.properties)) {
-    merged.properties = { ...target.properties, ...siblings.properties };
-  }
-  return merged;
+function conjoin(target: Schema | boolean, siblings: Schema): Schema | boolean {
+  const keys = Object.keys(siblings);
+  if (!keys.length) return target;
+  if (target === true) return siblings;
+  if (target !== false && keys.every(key => annotations.has(key))) return { ...target, ...siblings };
+  // Assertion siblings apply independently. Even merging disjoint properties
+  // can change the meaning of additionalProperties: false.
+  const arms = Array.isArray(siblings.allOf) ? siblings.allOf : [];
+  return { ...siblings, allOf: [target, ...arms] };
 }
 
-function inlineNode(
-  node: unknown,
-  root: Record<string, unknown>,
-  stack: readonly string[],
-  refDepth: number,
-  maxRefDepth: number,
-): unknown {
-  if (Array.isArray(node)) {
-    return node.map(item => inlineNode(item, root, stack, refDepth, maxRefDepth));
-  }
-  if (!isPlainObject(node)) return node;
-
-  const siblings: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(node)) {
-    if (key === "$ref" || key === "$defs" || key === "definitions") continue;
-    siblings[key] = inlineNode(value, root, stack, refDepth, maxRefDepth);
-  }
-
-  if ("$ref" in node) {
-    const pointer = node.$ref;
-    const target = typeof pointer === "string" ? resolveLocalPointer(root, pointer) : undefined;
-    if (typeof pointer === "string" && target !== undefined && !stack.includes(pointer) && refDepth < maxRefDepth) {
-      const inlined = inlineNode(target, root, [...stack, pointer], refDepth + 1, maxRefDepth);
-      if (isPlainObject(inlined)) return mergeRefSiblings(inlined, siblings);
-    }
-  }
-  return siblings;
-}
-
-/**
- * Inline local JSON Pointer `$ref`s in a tool input schema and omit `$defs` and
- * `definitions` once resolved. The official Muse client omits tools whose
- * parameter schemas contain `$ref` from model-facing context even when they are
- * active in its tool registry. Recursive or over-deep references terminate as
- * their sibling keywords, and external or unresolvable references do too, so the
- * result contains no `$ref` and tool execution still validates arguments in Pi.
- */
+/** Muse 1.5.5 can omit tools with references from model context. Project
+ * only the bridge copy; Pi retains the original schema for validation. */
 export function inlineToolSchemaRefs(
-  schema: unknown,
-  maxRefDepth = 8,
-): Record<string, unknown> {
-  if (!isPlainObject(schema)) return { type: "object", properties: {} };
-  return inlineNode(schema, schema, [], 0, maxRefDepth) as Record<string, unknown>;
+  schema: Schema,
+  report?: (reason: ProjectionLimit | "recursive") => void,
+): Schema {
+  if (!JSON.stringify(schema).includes('"$ref"')) return schema;
+  const active = new Set<Schema>();
+  let remaining = MAX_EXPANSION_BYTES;
+  let recursive = false;
+  let expanded = false;
+
+  function visit(node: Schema, depth: number): Schema | boolean {
+    if (depth > MAX_SCHEMA_DEPTH) throw new ProjectionFallback("depth");
+    if ((node !== schema && ("$id" in node || "id" in node)) || "$dynamicRef" in node || "$recursiveRef" in node)
+      throw new ProjectionFallback("unsupported");
+    const child = (value: unknown): unknown => isObject(value) ? visit(value, depth + 1) : value;
+    const out = { ...node };
+    delete out.$defs;
+    delete out.definitions;
+    delete out.$ref;
+    for (const [key, value] of Object.entries(node)) {
+      if (maps.has(key) && isObject(value)) {
+        out[key] = Object.fromEntries(Object.entries(value).map(([name, entry]) => [name, child(entry)]));
+      } else if (lists.has(key) && Array.isArray(value)) out[key] = value.map(child);
+      else if (single.has(key)) out[key] = child(value);
+    }
+    if (!Object.hasOwn(node, "$ref")) return out;
+    const target = resolvePointer(schema, node.$ref);
+    if (target === undefined) throw new ProjectionFallback("unsupported");
+    expanded = true;
+    if (typeof target !== "boolean" && active.has(target)) {
+      // Only genuine cycles are approximated. Keep the edge's own constraints.
+      recursive = true;
+      return out;
+    }
+    if (active.size >= MAX_REF_DEPTH) throw new ProjectionFallback("depth");
+    // Charge every occurrence before expanding it. A depth bound alone does
+    // not bound fan-out, and counting nodes alone misses large literal values.
+    remaining -= Buffer.byteLength(JSON.stringify(target)) + 16; // allow for an allOf wrapper
+    if (remaining < 0) throw new ProjectionFallback("budget");
+    if (typeof target === "boolean") return conjoin(target, out);
+    active.add(target);
+    const result = visit(target, depth + 1);
+    active.delete(target);
+    return conjoin(result, out);
+  }
+
+  try {
+    const result = visit(schema, 0);
+    if (!expanded) return schema;
+    if (recursive) report?.("recursive");
+    // MCP requires an object at the root even for a boolean target.
+    return typeof result === "boolean" ? { type: "object", allOf: [result] } : result;
+  } catch (error) {
+    // Roll back the whole projection, including any removed definitions.
+    if (!(error instanceof ProjectionFallback)) throw error;
+    report?.(error.reason);
+    return schema;
+  }
 }

@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Inline local `$ref` pointers in tool input schemas before handing them to the official Muse client, so tools with `$ref`/`$defs` parameter schemas (such as field-selection options) are no longer dropped from the model's tool declarations.
+- Inline local schema references that can cause Muse to omit MCP tools such as issue lookups. Only the model-facing copy changes. Recursive edges are approximated; unsupported or oversized expansions keep the original schema. See [tool schema projection](docs/DETAILS.md#tool-schema-projection).
 
 ## 0.3.1
 
