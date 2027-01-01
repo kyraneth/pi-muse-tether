@@ -26,7 +26,7 @@ import {
   type BridgeResult,
 } from "pi-tether-core/mcp/bridge";
 import { openMuseHost, type MuseHost, type MuseHostEvent, type SteerIdentity } from "./host.js";
-import { assertToolSchemasWithinEnumLimit } from "./tool-schema.js";
+import { assertToolSchemasWithinEnumLimit, inlineToolSchemaRefs } from "./tool-schema.js";
 import type { MuseHostOptions } from "./host.js";
 import { NATIVE_SEARCH_TOOL, nativeSearchRequested, strictMuse, nativeSearchRefusal, type NativeSearchSurface } from "./native-search.js";
 
@@ -908,8 +908,8 @@ function streamEffective(model: any, input: any, options: any = {}) {
         description: t.description,
         inputSchema: t.parameters,
       }));
-      // Refuse schemas over the provider's 3,000-enum cap locally before
-      // touching any binding or spawning a host; nothing was submitted.
+      // Preflight and binding identity use the full post-hook declarations,
+      // not the lossy projection published to Muse's MCP client.
       assertToolSchemasWithinEnumLimit(tools);
       const declarationHash = projectionHash(tools);
       const route = museModelRoute(model.id);
@@ -1084,12 +1084,19 @@ function streamEffective(model: any, input: any, options: any = {}) {
           requirement: string;
         }
       >();
+      const schemaLimits: { tool: string; reason: string }[] = [];
+      const bridgeTools = tools.map(tool => ({
+        ...tool,
+        inputSchema: inlineToolSchemaRefs(tool.inputSchema, reason => schemaLimits.push({ tool: tool.name, reason })),
+      }));
+      // Shared enums may occur multiple times in the projected wire schema.
+      assertToolSchemasWithinEnumLimit(bridgeTools);
       let candidate!: Binding;
       const bridge = toolFree ? undefined : createMcpBridge({
         sessionId: key,
         generation: randomUUID(),
         argumentValidation: "pi",
-        tools,
+        tools: bridgeTools,
         onInvocation: (inv) => {
           const invoke = () => {
             try { surface(candidate, inv); }
@@ -1224,6 +1231,7 @@ function streamEffective(model: any, input: any, options: any = {}) {
       }));
       b.host = host;
       if (b.closed) return; // The binding owner awaits and closes the opening host.
+      for (const limit of schemaLimits) host.ledger?.record("tool_schema_projection_limit", limit);
       b.abort.signal.throwIfAborted();
       const plan=(config.planTurns ?? planMuseTurns)(projection,host.measureTurn(options.reasoning));
       if (plan.stages.length) {

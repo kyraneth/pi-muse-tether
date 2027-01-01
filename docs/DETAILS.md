@@ -46,6 +46,14 @@ Prompt replacement uses private settings with explicit workspaceRoot, not a publ
 
 Muse sees names such as `mcp__pi__read`; Pi's actual names, schemas and execution remain unchanged. The private configuration requests Ask-me permissions and verifies human-reviewer readback, avoiding an extra automatic approval-judge request. This does not make Pi tools read-only.
 
+### Tool schema projection
+
+Muse Code 1.5.5 can register an MCP tool but omit it from model context when its input schema uses references. The bridge inlines document-local JSON Pointer `$ref`s in schema positions. Pi keeps the original declarations for argument validation, and host reuse compares the full declarations after provider hooks. Both the original and the projected schemas must pass the 3,000-enum-value check per tool.
+
+Recursive schemas cannot be fully inlined. At a cycle the bridge keeps the reference's sibling constraints but omits that repeated edge. This is a model-facing approximation, not a change to which arguments Pi accepts.
+
+For unsupported references (including external resources, anchors and nested resource scopes), or if expansion exceeds eight reference hops, 128 schema levels or a 128 KiB per-tool expansion budget, the bridge sends the **entire original schema** instead. Muse may still omit that tool. The budget charges the serialized target plus wrapper overhead on each expansion, including repeated targets. No remote schemas are fetched. The `tool_schema_projection_limit` ledger event records the tool name and reason (`recursive`, `unsupported`, `depth` or `budget`), not schema contents.
+
 ## Provider hooks
 
 Pi's `before_provider_request` sees the logical Muse request (`systemPrompt`, `messages`, `tools`, `transport`), not an HTTP body. The default first tool description already contains the transport loss notice. The tether validates the hook's final declarations and projects them into MCP without adding the notice again; removing or editing a tool has the same effect on the broker. The notice does not alter the system prompt or the ledger's loss accounting.

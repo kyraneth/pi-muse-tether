@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Inline local schema references that can cause Muse to omit MCP tools such as issue lookups. Only the model-facing copy changes. Recursive edges are approximated; unsupported or oversized expansions keep the original schema. See [tool schema projection](docs/DETAILS.md#tool-schema-projection).
+
 ## 0.3.1
 
 - Steering a Muse-backed turn right after a tool call no longer loses the next tool's result. Before, Muse could replace it with “Tool call continues in the background.” and Pi stopped the turn. Pi now sends the steer first and hands back tool results only once Muse has answered it. Pi still never accepts that placeholder as a tool result.
